@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Landmark Viewer</title>
+<script type="importmap">
+{"imports":{
+  "three":"https://cdn.jsdelivr.net/npm/three@0.185.1/build/three.module.js",
+  "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.185.1/examples/jsm/"
+}}
+</script>
+<style>
+  html,body{ margin:0; height:100%; background:#cfdbe6; overflow:hidden; }
+  #info{ position:absolute; left:10px; top:10px; font:12px/1.5 ui-monospace,monospace; background:#fff;
+         padding:6px 8px; border:1px solid #ddd; white-space:pre; }
+</style>
+</head>
+<body>
+<div id="info">loading…</div>
+<script type="module">
+/* Look at hand-built landmarks on their own, lit like the city:
+     landmarks/viewer.html?m=empire-state            one module
+     landmarks/viewer.html?m=empire-state&view=se    from the south-east (n, ne, e, se, s, sw, w, nw, top)
+
+   A landmark module (landmarks/<slug>.js) default-exports
+     { name, lng, lat, hide:{ bins:[...] }, build() -> THREE.Group }
+   build() works in metres: x east, y north, z up, origin on the ground at (lng, lat).
+   hide lists the BINs of the generic extruded buildings it replaces in the city. */
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const params = new URLSearchParams(location.search);
+const info = document.getElementById('info');
+const renderer = new THREE.WebGLRenderer({ antialias:true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.toneMapping = THREE.NeutralToneMapping;
+renderer.shadowMap.enabled = true;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xcfdbe6);
+scene.add(new THREE.HemisphereLight(0xcfe0f2, 0x8a8378, 1.7));
+const sun = new THREE.DirectionalLight(0xfff1dc, 3.2);
+const az = 215 * Math.PI / 180, el = 36 * Math.PI / 180;      // same sun as city.js
+const toSun = new THREE.Vector3(Math.sin(az) * Math.cos(el), Math.cos(az) * Math.cos(el), Math.sin(el));
+sun.castShadow = true;
+sun.shadow.mapSize.setScalar(4096);
+scene.add(sun, sun.target);
+
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000), new THREE.MeshStandardMaterial({ color:0xb9b6ae, roughness:1 }));
+ground.receiveShadow = true;
+scene.add(ground);
+const grid = new THREE.GridHelper(1000, 100, 0x888888, 0xaaaaaa);
+grid.rotation.x = Math.PI / 2;
+grid.position.z = 0.02;
+scene.add(grid);
+
+const camera = new THREE.PerspectiveCamera(35, innerWidth / innerHeight, 0.5, 20000);
+camera.up.set(0, 0, 1);
+const controls = new OrbitControls(camera, renderer.domElement);
+
+const lines = [];
+const box = new THREE.Box3();
+for(const slug of (params.get('m') || '').split(',').filter(Boolean)){
+  const mod = (await import(`./${slug}.js?v=${Date.now()}`)).default;
+  const t0 = performance.now();
+  const group = mod.build();
+  const ms = performance.now() - t0;
+  group.traverse(o => { if(o.isMesh){ o.castShadow = o.receiveShadow = true; } });
+  scene.add(group);
+  const b = new THREE.Box3().setFromObject(group), size = b.getSize(new THREE.Vector3());
+  let tris = 0;
+  group.traverse(o => { if(o.isMesh){ const g = o.geometry; tris += (g.index ? g.index.count : g.attributes.position.count) / 3 * (o.count || 1); } });
+  lines.push(`${mod.name}: ${size.x.toFixed(1)} × ${size.y.toFixed(1)} m, ${size.z.toFixed(1)} m tall, ` +
+             `${Math.round(tris).toLocaleString()} triangles, built in ${ms.toFixed(0)} ms, hides ${mod.hide?.bins?.length ?? 0} BINs`);
+  box.union(b);
+}
+info.textContent = lines.join('\n') || 'add ?m=<slug>';
+
+const size = box.getSize(new THREE.Vector3()), centre = box.getCenter(new THREE.Vector3());
+const r = Math.max(size.x, size.y, size.z, 20);
+sun.position.copy(toSun).multiplyScalar(r * 3).add(centre);
+sun.target.position.copy(centre);
+Object.assign(sun.shadow.camera, { left:-r, right:r, top:r, bottom:-r, near:1, far:r * 6 });
+const dirs = { n:[0, 1], ne:[1, 1], e:[1, 0], se:[1, -1], s:[0, -1], sw:[-1, -1], w:[-1, 0], nw:[-1, 1] };
+const view = params.get('view') || 'se';
+controls.target.copy(centre);
+if(view === 'top') camera.position.set(centre.x, centre.y - 0.01, centre.z + r * 2.6);
+else { const [dx, dy] = dirs[view] || dirs.se, k = r * 1.9 / Math.hypot(dx, dy);
+       camera.position.set(centre.x + dx * k, centre.y + dy * k, centre.z + r * 0.5); }
+controls.update();
+
+renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
+addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+</script>
+</body>
+</html>

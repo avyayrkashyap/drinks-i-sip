@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NYC Model</title>
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.0/dist/maplibre-gl.css">
+<script src="https://unpkg.com/maplibre-gl@5.24.0/dist/maplibre-gl.js"></script>
+<script type="importmap">
+{"imports":{
+  "three":"https://cdn.jsdelivr.net/npm/three@0.185.1/build/three.module.js",
+  "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.185.1/examples/jsm/"
+}}
+</script>
+<style>
+  html,body,#map{ margin:0; height:100%; background:#e8edf1; }
+  #status{ position:absolute; left:12px; top:12px; font:12px/1.4 ui-monospace,monospace;
+           background:#fff; padding:6px 8px; border:1px solid #e6e6e6; white-space:pre-line; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="status">loading…</div>
+<script type="module">
+/* Manhattan and the edges of Brooklyn, Queens and the Bronx, from open data at true scale.
+   Buildings, trees and their materials stream in as map tiles (tiles/, built by scripts/tiles.py)
+   and are drawn by city.js. Terrain: AWS Terrarium elevation tiles (USGS 3DEP). */
+import { cityLayer, SUN_AZIMUTH } from './city.js';
+
+const status = document.getElementById('status');
+
+// Lengths on the ground in metres -> line pixels at any zoom (MapLibre's 512 px tiles, at ~40.78°N).
+const m = v => ['interpolate',['exponential',2],['zoom'], 0,['*',v,1 / 59270], 24,['*',v,2 ** 24 / 59270]];
+const ST = { source:'streets', 'source-layer':'street' }, kind = k => ['==',['get','kind'],k];
+const PAINT = '#ebe9e2';                                  // street paint, a little worn
+const AREA = [[-74.03,40.695],[-73.94,40.69],[-73.935,40.735],[-73.90,40.745],[-73.895,40.79],[-73.89,40.82],
+  [-73.895,40.87],[-73.91,40.885],[-73.935,40.885],[-74.0,40.80],[-74.03,40.74],[-74.03,40.695]];   // = scripts/tiles.py
+
+// Street materials, painted on canvases as the style loads: a base colour, a few soft
+// wear patches and utility cuts, then per-pixel aggregate grain. Wrapped so they tile seamlessly.
+// ponytail: MapLibre keeps fill patterns a constant size on screen, so these stay fine-grained and subtle;
+// world-scaled texture would need the surfaces drawn in three.js instead.
+let seed = 7;
+const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+function surface(base, grain, patches, size = 256, spread = 0.2){
+  const c = document.createElement('canvas'), g = c.getContext('2d');
+  c.width = c.height = size;
+  g.fillStyle = base; g.fillRect(0, 0, size, size);
+  g.filter = 'blur(1px)';
+  for(let i = 0; i < patches; i++){
+    const x = rnd() * size, y = rnd() * size, w = size * (0.04 + rnd() * spread), h = w * (0.25 + rnd() * 0.75), a = rnd() * 3.14;
+    g.fillStyle = rnd() < 0.6 ? 'rgba(25,22,20,0.08)' : 'rgba(255,250,240,0.05)';
+    for(const dx of [-size, 0, size]) for(const dy of [-size, 0, size]){
+      g.save(); g.translate(x + dx, y + dy); g.rotate(a); g.fillRect(-w / 2, -h / 2, w, h); g.restore();
+    }
+  }
+  const img = g.getImageData(0, 0, size, size), d = img.data;
+  for(let i = 0; i < d.length; i += 4){
+    const n = (rnd() - 0.5) * grain * (rnd() < 0.03 ? 3 : 1);   // a few bigger stones in the mix
+    d[i] += n; d[i + 1] += n; d[i + 2] += n;
+  }
+  return img;
+}
+function hatch(size = 32){                                // painted median: diagonal stripes ~3 m apart at street level
+  const c = document.createElement('canvas'), g = c.getContext('2d');
+  c.width = c.height = size;
+  g.strokeStyle = PAINT; g.lineWidth = 4;
+  for(const k of [-size, 0, size]){ g.moveTo(k, size); g.lineTo(k + size, 0); }
+  g.stroke();
+  return g.getImageData(0, 0, size, size);
+}
+const MATERIALS = {
+  asphalt:()=>surface('#5a5753', 14, 12, 384, 0.25),      // NYC roadbed: worn, warm grey, patched over utility cuts
+  lot:()=>surface('#686560', 16, 8),
+  'park-asphalt':()=>surface('#7d7972', 12, 5),           // Central Park's paths, older and paler
+  concrete:()=>surface('#aba69c', 10, 8, 256, 0.1),      // sidewalk flags and raised islands
+  pavers:()=>surface('#9c978e', 16, 4, 256, 0.1),
+  yard:()=>surface('#8e897e', 18, 0),                     // no patches: wide open ground would show them repeating
+  hatch
+};
+
+const map = new maplibregl.Map({
+  container:'map', center:[-73.9654, 40.7812], zoom:15.2, pitch:60, bearing:29,
+  maxPitch:80, canvasContextAttributes:{ antialias:true }, hash:true,   // the view lives in the URL, so it can be shared
+  attributionControl:{ compact:true, customAttribution:'NYC Open Data: DoITT 3D Building Model, LPC, PLUTO, NYC Parks Forestry and Monuments' },
+  style:{
+    version:8,
+    sources:{
+      omt:{ type:'vector', url:'https://tiles.openfreemap.org/planet' },
+      dem:{ type:'raster-dem', encoding:'terrarium', tileSize:256, maxzoom:15,
+            tiles:['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'],
+            attribution:'Elevation: USGS 3DEP via AWS Terrain Tiles' },
+      // roadbeds, sidewalks, medians and crosswalks (streets/, built by scripts/streets.py)
+      streets:{ type:'vector', minzoom:13, maxzoom:16, bounds:[-74.03, 40.69, -73.89, 40.885],
+                tiles:[new URL('streets/', location.href).href + '{z}/{x}/{y}.pbf'],   // braces added after URL(), so they stay unencoded
+                attribution:'Streets: NYC Planimetric Database, OpenStreetMap' }
+    },
+    // ponytail: ~3–10 m DEM; swap for the NYC 2017 1-ft LiDAR DEM (pre-tiled to terrarium PMTiles) for rock outcrops
+    terrain:{ source:'dem', exaggeration:1 },
+    sky:{ 'sky-color':'#9fc2e4', 'horizon-color':'#e8edf1', 'fog-color':'#e8edf1',
+          'sky-horizon-blend':0.7, 'horizon-fog-blend':0.8, 'fog-ground-blend':0.85 },
+    layers:[
+      // land that is neither street nor park: back yards, lots and whatever lies under the buildings
+      { id:'bg', type:'background', paint:{ 'background-pattern':'yard' } },
+      { id:'park', type:'fill', source:'omt', 'source-layer':'landcover',
+        filter:['in',['get','class'],['literal',['grass','wood','wetland']]],
+        paint:{ 'fill-color':['match',['get','class'], 'wood','#7f9a66', '#9fb486'] } },
+      { id:'water', type:'fill', source:'omt', 'source-layer':'water', paint:{ 'fill-color':'#7f98a8' } },
+      // beyond the surveyed area, OSM centre lines at typical NYC roadbed widths
+      { id:'roads', type:'line', source:'omt', 'source-layer':'transportation',
+        filter:['all', ['!=',['get','brunnel'],'tunnel'], ['!=',['get','class'],'path'], ['!',['within',{ type:'Polygon', coordinates:[AREA] }]]],
+        layout:{ 'line-cap':'round', 'line-join':'round' },
+        paint:{ 'line-color':'#5a5753', 'line-width':m(['match',['get','class'], 'motorway',22, 'trunk',18, 'primary',16,
+                'secondary',13, 'tertiary',11, 'minor',9, 'service',5, 6]) } },
+      // park paths from OSM, under the surveyed ones so those win where both exist
+      { id:'paths', type:'line', source:'omt', 'source-layer':'transportation',
+        filter:['all', ['==',['get','class'],'path'], ['!=',['get','brunnel'],'tunnel']],
+        layout:{ 'line-cap':'round', 'line-join':'round' },
+        paint:{ 'line-color':['match',['get','surface'], 'unpaved','#b2a283', '#7d7972'],
+                'line-width':m(['match',['get','subclass'], 'bridleway',3.5, 'steps',2.5, 2.2]) } },
+      { id:'lots', type:'fill', ...ST, filter:kind('lot'), paint:{ 'fill-pattern':'lot' } },
+      { id:'plazas', type:'fill', ...ST, filter:kind('plaza'), paint:{ 'fill-pattern':'pavers' } },
+      { id:'sidewalks', type:'fill', ...ST, filter:kind('walk'), paint:{ 'fill-pattern':'concrete' } },
+      { id:'park-paths', type:'fill', ...ST, filter:kind('path'), paint:{ 'fill-pattern':'park-asphalt' } },
+      { id:'roadbeds', type:'fill', ...ST, filter:kind('road'), paint:{ 'fill-pattern':'asphalt' } },
+      // the curb's top just outside the roadbed's edge, and the grimy gutter just inside it
+      { id:'gutters', type:'line', ...ST, filter:kind('road'),
+        paint:{ 'line-color':'#2f2c29', 'line-opacity':0.35, 'line-width':m(0.45), 'line-offset':m(0.25) } },
+      { id:'curbs', type:'line', ...ST, filter:kind('road'),
+        paint:{ 'line-color':'#d3cfc6', 'line-width':m(0.2), 'line-offset':m(-0.1) } },
+      { id:'painted-medians', type:'fill', ...ST, filter:kind('hatch'), paint:{ 'fill-pattern':'hatch' } },
+      { id:'painted-median-edges', type:'line', ...ST, filter:kind('hatch'),
+        paint:{ 'line-color':PAINT, 'line-width':m(0.15), 'line-offset':m(0.1) } },
+      { id:'islands', type:'fill', ...ST, filter:kind('island'), paint:{ 'fill-pattern':'concrete' } },
+      { id:'verges', type:'fill', ...ST, filter:kind('verge'), paint:{ 'fill-color':'#93aa7b' } },
+      // continental crosswalks: 0.6 m bars, 0.6 m apart, across a 4 m wide crossing; ladders add the side lines
+      { id:'crosswalks', type:'line', ...ST, filter:['all', kind('zebra'), ['!=',['get','m'],'lines']],
+        paint:{ 'line-color':PAINT, 'line-width':m(4), 'line-dasharray':[0.15, 0.15] } },
+      { id:'crosswalk-sides', type:'line', ...ST, filter:['all', kind('zebra'), ['!=',['get','m'],'zebra']],
+        paint:{ 'line-color':PAINT, 'line-width':m(0.3), 'line-gap-width':m(4) } },
+      { id:'centre-lines', type:'line', ...ST, filter:kind('centre'),
+        paint:{ 'line-color':'#d5a935', 'line-width':m(0.12), 'line-gap-width':m(0.12) } },
+      { id:'shade', type:'hillshade', source:'dem',
+        paint:{ 'hillshade-shadow-color':'#3d4636', 'hillshade-highlight-color':'#fffbe8',
+                'hillshade-accent-color':'#5b6450', 'hillshade-exaggeration':0.35,
+                'hillshade-illumination-direction':SUN_AZIMUTH, 'hillshade-illumination-anchor':'map' } }
+    ]
+  }
+});
+// before any tile is drawn; a background layer never fires styleimagemissing, so lazy loading isn't an option
+map.once('style.load', () => { for(const id in MATERIALS) map.addImage(id, MATERIALS[id](), { pixelRatio:2 }); });
+map.addControl(new maplibregl.NavigationControl({ visualizePitch:true }), 'top-right');
+
+map.on('load', () => map.addLayer(cityLayer({
+  origin:[-73.965, 40.782],                        // Central Park; the scene is measured from here
+  onStatus:({ tiles, waiting, buildings, trees, statues, landmarks }) => status.textContent =
+    `${buildings.toLocaleString()} buildings · ${landmarks} landmarks · ${trees.toLocaleString()} trees · ${statues} statues · ${tiles} tiles`
+    + (waiting ? ` · loading ${waiting}` : '')
+})));
+</script>
+</body>
+</html>

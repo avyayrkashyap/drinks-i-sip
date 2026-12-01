@@ -1,0 +1,15 @@
+/* Hand-built landmarks that replace the generic extruded buildings on their lots.
+   Each module (see viewer.html for the contract) gives an anchor, the BINs it replaces and
+   build() -> THREE.Group in metres. A module that's missing or fails to load is skipped, so the
+   city still draws the plain building there. */
+const SLUGS = [
+  'empire-state', 'one-wtc', 'flatiron',
+  'central-park-tower', 'steinway-tower', '432-park', 'one57', '220-cps', '53w53',
+  'st-patricks', 'trinity-church', 'st-john-divine', 'riverside-church',
+  'met-museum', 'amnh', 'guggenheim'];
+
+export async function loadLandmarks(){
+  const loaded = await Promise.all(SLUGS.map(slug =>
+    import(`./${slug}.js`).then(m => ({ slug, ...m.default })).catch(() => null)));
+  return loaded.filter(Boolean);
+}
