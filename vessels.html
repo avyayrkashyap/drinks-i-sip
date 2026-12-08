@@ -186,7 +186,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { VESSELS, MALLOWS, buildCup, DEFAULT_CUP, LABEL_MODES, labelModeFor,
          FINISHES, finishFor,
-         DEFAULT_LIQUID, setLiquid, oklchToHex } from './cup.js';
+         DEFAULT_LIQUID, setLiquid, oklchToHex, studio, sloshCup } from './cup.js';
 
 const STORE = 'drinks-i-sip.cups';
 
@@ -220,6 +220,7 @@ renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 el.appendChild(renderer.domElement);
 
 const scene  = new THREE.Scene();
+studio(renderer);
 const camera = new THREE.PerspectiveCamera(36, 1, .1, 100);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enablePan = false;
@@ -517,9 +518,13 @@ new ResizeObserver(fit).observe(el);
 document.getElementById('stage-label').textContent = selected;
 paintList(); paintControls(); render(); paintOut(); fit();
 
+let last = performance.now();
 (function tick(){
   requestAnimationFrame(tick);
+  const now = performance.now();
   controls.update();
+  sloshCup(cup, (now - last) / 1000, camera);
+  last = now;
   renderer.render(scene, camera);
 })();
 </script>

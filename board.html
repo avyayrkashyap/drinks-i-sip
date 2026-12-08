@@ -1,0 +1,1270 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Drinks I Sip — the board</title>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20,300,0,0&display=swap" rel="stylesheet">
+
+<link href="https://unpkg.com/maplibre-gl@5.24.0/dist/maplibre-gl.css" rel="stylesheet">
+<script src="https://unpkg.com/maplibre-gl@5.24.0/dist/maplibre-gl.js"></script>
+<script src="places.js"></script>
+<script src="cups.js"></script>
+
+<style>
+  :root{
+    --paper:#ffffff;
+    --flap:#f3f3f3;
+    --rule:#e7e7e7;
+    --mute:#9b9b9b;
+    --graphite:#6b6b6b;
+    --ink:#141414;
+
+    --pad:16px;
+    --card:4px;
+
+    --ui:"Archivo",-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;
+    --mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+  }
+  *{box-sizing:border-box}
+  /* keep focus obvious, but in the site's own palette */
+  :where(button,a,[tabindex]):focus-visible{
+    outline:2px solid var(--ink);outline-offset:2px;border-radius:2px;
+  }
+  body{
+    margin:0;height:100vh;overflow:hidden;
+    background:var(--paper);color:var(--ink);
+    font-family:var(--ui);font-size:15px;line-height:1.4;
+    -webkit-font-smoothing:antialiased;
+  }
+
+  .frame{
+    height:100vh;padding:var(--pad);
+    display:grid;grid-template-rows:auto auto 1fr;gap:var(--pad);
+  }
+
+  /* ---------------------------------------------------------- masthead */
+  .masthead{
+    display:flex;justify-content:space-between;align-items:baseline;
+    font-family:var(--mono);font-size:11px;font-weight:500;
+    letter-spacing:.16em;text-transform:uppercase;
+  }
+  .masthead .lead{display:flex;align-items:center;gap:12px}
+  .masthead .mark{color:var(--ink)}
+
+  .mi{
+    font-family:"Material Symbols Outlined";
+    font-weight:normal;font-style:normal;line-height:1;
+    letter-spacing:normal;text-transform:none;white-space:nowrap;
+    font-variation-settings:"opsz" 20,"wght" 300;
+    font-size:15px;
+  }
+
+  .pill{
+    display:inline-flex;align-items:center;gap:5px;
+    font:inherit;color:var(--mute);
+    /* buttons don't inherit these from the masthead — the UA resets them */
+    text-transform:uppercase;letter-spacing:inherit;
+    background:none;border:1px solid var(--rule);border-radius:2px;
+    padding:3px 9px 3px 7px;cursor:pointer;
+  }
+  .pill:hover{color:var(--ink);border-color:#cfcfcf}
+
+  .icon-btn{
+    display:inline-flex;align-items:center;justify-content:center;
+    width:28px;height:28px;color:var(--mute);
+    background:none;border:0;border-radius:2px;cursor:pointer;
+  }
+  .icon-btn:hover{color:var(--ink);background:#f4f4f4}
+  .icon-btn .mi{font-size:20px}
+
+  /* ------------------------------------------------------------ about */
+  .sheet{
+    width:min(460px,calc(100vw - 32px));
+    padding:0;border:1px solid var(--rule);border-radius:var(--card);
+    background:var(--paper);color:var(--ink);
+    box-shadow:0 18px 60px rgba(0,0,0,.13);
+  }
+  .sheet::backdrop{background:rgba(20,20,20,.3)}
+  .sheet-head{
+    display:flex;justify-content:space-between;align-items:center;
+    padding:13px 12px 11px 18px;border-bottom:1px solid var(--rule);
+  }
+  .sheet-head h2{
+    margin:0;font-family:var(--mono);font-size:10.5px;font-weight:500;
+    letter-spacing:.16em;text-transform:uppercase;color:var(--mute);
+  }
+  .sheet-body:focus{outline:none}
+  .sheet-body{
+    padding:18px;max-height:min(64vh,520px);overflow-y:auto;
+    overscroll-behavior:contain;          /* never chain to the page */
+  }
+  .sheet-body p{margin:0 0 13px;font-size:14.5px;line-height:1.55}
+  .sheet-body p:last-of-type{margin-bottom:19px}
+
+  .sheet-h{
+    margin:0 0 8px;padding-top:16px;border-top:1px solid var(--rule);
+    font-family:var(--mono);font-size:9.5px;font-weight:500;
+    letter-spacing:.16em;text-transform:uppercase;color:var(--mute);
+  }
+  .sheet-body .lede{font-size:12.5px;color:var(--graphite);margin-bottom:13px}
+
+  .rubric{list-style:none;margin:0 0 4px;padding:0}
+  .rubric li{display:flex;gap:12px;margin-bottom:12px}
+  .rubric .mi{flex:none;font-size:17px;color:var(--mute);margin-top:1px}
+  .rubric h4{
+    margin:0 0 2px;font-family:var(--mono);font-size:9.5px;font-weight:500;
+    letter-spacing:.12em;text-transform:uppercase;color:var(--ink);
+  }
+  .rubric p{margin:0;font-size:12.5px;line-height:1.45;color:var(--graphite)}
+
+  .sheet-links{display:flex;flex-direction:column;gap:6px;margin-top:16px}
+  .soon-tag{
+    font-family:var(--mono);font-size:9px;letter-spacing:.14em;
+    text-transform:uppercase;color:var(--mute);
+    border:1px solid var(--rule);border-radius:999px;padding:2px 7px;
+  }
+
+  .credits{margin:0;padding:0 0 4px}
+  .credits>div{display:flex;gap:12px;margin-bottom:8px;align-items:baseline}
+  .credits dt{
+    display:flex;align-items:center;gap:6px;flex:none;width:104px;
+    font-family:var(--mono);font-size:9.5px;letter-spacing:.12em;
+    text-transform:uppercase;color:var(--mute);
+  }
+  .credits dt .mi{font-size:15px}
+  .credits dd{margin:0;font-size:12.5px;line-height:1.4;color:var(--ink)}
+
+  .sheet-link{
+    display:flex;justify-content:space-between;align-items:center;
+    padding:11px 13px;
+    border:1px solid var(--rule);border-radius:2px;
+    font-family:var(--mono);font-size:10.5px;letter-spacing:.12em;
+    text-transform:uppercase;color:var(--graphite);text-decoration:none;
+  }
+  .sheet-link{width:100%;background:none;font:inherit;
+              font-family:var(--mono);font-size:10.5px;letter-spacing:.12em;
+              text-transform:uppercase;text-align:left;cursor:pointer}
+  .sheet-link:hover:not(:disabled){color:var(--ink);border-color:#cfcfcf}
+  .sheet-link:disabled{cursor:default;color:var(--mute)}
+  .sheet-link .mi{font-size:16px}
+
+  /* the page never scrolls, but the list behind the modal must not either */
+  body.modal-open .list{overflow:hidden}
+  .masthead .tally{color:var(--mute)}
+
+  /* ------------------------------------------------------------- board */
+  .board{
+    border:1px solid var(--rule);border-radius:var(--card);
+    padding:16px 16px 13px;
+    display:flex;gap:16px;align-items:stretch;
+  }
+  .board-main{flex:1;min-width:0}
+  .plate{
+    flex:none;width:clamp(76px,8vw,104px);
+    border-left:1px solid var(--rule);padding-left:15px;
+    display:flex;flex-direction:column;justify-content:center;
+  }
+  .plate-score{
+    font-family:var(--mono);font-weight:600;line-height:1;
+    font-size:clamp(26px,3.2vw,40px);letter-spacing:-.02em;
+    font-variant-numeric:tabular-nums;
+  }
+  .plate-scale{
+    margin-top:7px;font-family:var(--mono);font-size:9px;
+    letter-spacing:.14em;text-transform:uppercase;color:var(--mute);
+  }
+  .plate-price{
+    margin-top:11px;font-family:var(--mono);font-size:11.5px;
+    letter-spacing:.06em;color:var(--graphite);font-variant-numeric:tabular-nums;
+  }
+  .plate-price:empty{display:none}
+  .flaps{
+    display:grid;grid-template-columns:repeat(var(--cells),minmax(0,1fr));
+    gap:2px;
+  }
+  .deck-title{flex:1}
+  .back{display:none}
+  .fab{display:none}
+  .flap{
+    position:relative;aspect-ratio:.66;
+    background:var(--flap);border-radius:1px;
+    display:flex;align-items:center;justify-content:center;
+    perspective:200px;overflow:hidden;
+  }
+  /* the seam where the two leaves meet */
+  .flap::after{
+    content:"";position:absolute;left:0;right:0;top:50%;
+    height:1px;background:var(--paper);z-index:2;
+  }
+  .flap.blank{background:#fafafa}
+  .flap .ch{
+    font-family:var(--mono);font-weight:600;
+    font-size:clamp(10px,2vw,30px);
+    line-height:1;color:var(--ink);
+    transform-origin:50% 50%;
+  }
+  @keyframes drop{ from{ transform:rotateX(-88deg) } to{ transform:rotateX(0) } }
+  .flap.turning .ch{ animation:drop 34ms linear }
+
+  .readout{
+    margin-top:11px;display:flex;gap:10px;flex-wrap:wrap;
+    font-family:var(--mono);font-size:10.5px;font-weight:400;
+    letter-spacing:.14em;text-transform:uppercase;color:var(--graphite);
+  }
+  .readout span:not(:last-child)::after{content:" ·";color:var(--rule);margin-left:10px}
+  .readout .shut{color:var(--ink)}
+
+  .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+  /* ------------------------------------------------------------- cards */
+  .decks{
+    display:grid;grid-template-columns:1.35fr .9fr 1fr;gap:var(--pad);
+    min-height:0;
+  }
+  .deck{
+    display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;
+    border:1px solid var(--rule);border-radius:var(--card);background:var(--paper);
+  }
+  .deck-head{
+    flex:none;display:flex;justify-content:space-between;align-items:center;
+    padding:12px 14px 10px;
+    font-family:var(--mono);font-size:10.5px;font-weight:500;
+    letter-spacing:.16em;text-transform:uppercase;color:var(--mute);
+  }
+
+  .ghost{
+    font-family:var(--mono);font-size:10.5px;font-weight:500;
+    letter-spacing:.14em;text-transform:uppercase;
+    color:var(--mute);background:none;border:1px solid var(--rule);
+    border-radius:2px;padding:3px 9px;cursor:pointer;
+  }
+  .ghost:hover{color:var(--ink);border-color:#cfcfcf}
+  .ghost[aria-pressed="true"]{color:var(--paper);background:var(--ink);border-color:var(--ink)}
+
+  /* --------------------------------------------------------------- map */
+  #map{flex:1;min-height:0;position:relative}
+  .cup-overlay{position:absolute;inset:0;pointer-events:none;z-index:2}
+  .maplibregl-ctrl-attrib{font-size:9px;font-family:var(--mono)}
+
+  /* ------------------------------------------------------------- list */
+  .list{flex:1;min-height:0;overflow-y:auto;padding-bottom:10px;scrollbar-gutter:stable}
+  .row{
+    width:100%;text-align:left;background:none;border:0;
+    font:inherit;color:inherit;cursor:pointer;
+    padding:9px 14px 9px 13px;
+    border-left:2px solid transparent;
+    display:flex;justify-content:space-between;align-items:baseline;gap:10px;
+  }
+  .row:hover{background:#fafafa}
+  .row[aria-selected="true"]{border-left-color:var(--ink);background:#f7f7f7}
+  .row-name{font-size:14.5px;font-weight:500;letter-spacing:-.005em}
+  .row[aria-selected="true"] .row-name{font-weight:600}
+  .row-where{
+    display:block;margin-top:2px;
+    font-family:var(--mono);font-size:10px;letter-spacing:.1em;
+    text-transform:uppercase;color:var(--mute);
+  }
+  .row-meta{
+    flex:none;display:flex;flex-direction:column;align-items:flex-end;gap:1px;
+    font-family:var(--mono);font-variant-numeric:tabular-nums;
+  }
+  .row-score{font-size:12.5px;font-weight:500;color:var(--ink)}
+  .row-price{font-size:10px;letter-spacing:.06em;color:var(--mute)}
+
+  /* --------------------------------------------------------------- cup */
+  #stage{flex:1;min-height:0;position:relative;isolation:isolate}
+  /* holding: the stage turns into a mirror, the cup in front of you */
+  #stage video{position:absolute;inset:0;z-index:-1;width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
+  #stage video ~ canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+  .deck--cup{position:relative}
+
+  /* thumb and index while holding, as far apart as your fingers (--s: 0
+     touching, 1 wide open). Grey: no hand. Red: too far. Blue: hold. */
+  .hold{position:relative;display:inline-flex}
+  .grip{position:absolute;z-index:2;top:calc(100% + 9px);left:50%;width:56px;height:10px;margin-left:-28px;
+        --c:var(--mute);--glow:transparent;--s:1;--in:calc((1 - var(--s)) * 18px)}
+  .grip[hidden]{display:none}
+  .grip::before{content:"";position:absolute;left:calc(5px + var(--in));right:calc(5px + var(--in));
+                top:50%;border-top:1px solid var(--c);transition:opacity .2s}
+  .grip i{position:absolute;top:0;width:10px;height:10px;border-radius:50%;
+          border:1.5px solid var(--c);background:color-mix(in srgb,var(--c) 25%,transparent);
+          box-shadow:0 0 8px var(--glow);
+          transition:border-color .2s,background .2s,box-shadow .2s}
+  .grip i:first-of-type{left:0;transform:translateX(var(--in))}
+  .grip i:last-of-type{right:0;transform:translateX(calc(-1 * var(--in)))}
+  .grip[data-state="far"]{--c:rgb(255,40,70);--glow:rgba(255,40,70,.6)}
+  .grip[data-state="close"]{--c:rgb(0,200,235);--glow:rgba(0,240,255,.8)}
+  .grip:not([data-state="none"])::before{opacity:0}   /* a hand: the arc takes over */
+  .arc{position:absolute;left:0;top:-7px;width:56px;height:24px;pointer-events:none}
+
+  @media (max-width:940px){
+    :root{--pad:12px}
+    body{height:100dvh;overflow:hidden}
+    .frame{height:100dvh}
+
+    .masthead{font-size:10px;letter-spacing:.12em;white-space:nowrap;gap:10px}
+    .masthead .lead{gap:8px}
+    .pill-text{display:none}                 /* icon alone on a phone */
+    .pill{padding:4px 7px}
+    .sheet-body:focus{outline:none}
+  .sheet-body{max-height:70vh}
+    .readout{font-size:9.5px;letter-spacing:.1em;gap:8px}
+    .readout span:not(:last-child)::after{margin-left:8px}
+    .board{padding:12px 12px 10px}
+
+    /* room under the cards for the map button */
+    .frame{padding-bottom:calc(var(--pad) + 49px + env(safe-area-inset-bottom))}
+
+    .flaps{gap:1px}
+    .flap .ch{font-size:clamp(11px,3.4vw,30px)}
+
+    /* cup sits directly under the board and takes what is left; the
+       places are a row of cards under it, swiped sideways */
+    .decks{grid-template-columns:1fr;grid-template-rows:1fr auto}
+    .deck--cup{order:1}
+    .deck--list{order:2;border:0;border-radius:0;background:none}
+    .deck--list .deck-head{display:none}
+    .list{display:flex;gap:8px;padding:0;overflow-x:auto;overflow-y:hidden;
+          scroll-snap-type:x mandatory;scrollbar-width:none;overscroll-behavior-x:contain}
+    .list::-webkit-scrollbar{display:none}
+    .row{flex:none;width:clamp(150px,42vw,210px);scroll-snap-align:start;
+         flex-direction:column;align-items:stretch;gap:14px;
+         padding:11px 12px 10px;border:1px solid var(--rule);border-radius:var(--card)}
+    .row:hover{background:none}
+    .row[aria-selected="true"]{border-color:var(--ink);background:none}
+    .row-name{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
+              min-height:2.8em;line-height:1.4}
+    .row-where{display:none}
+    .row-meta{flex-direction:row;justify-content:space-between;align-items:baseline}
+
+    /* the map is a place you go to, not a panel you look past */
+    .deck--map{
+      position:fixed;inset:0;z-index:40;
+      border:0;border-radius:0;background:var(--paper);
+      transform:translateY(101%);
+      transition:transform .3s cubic-bezier(.4,0,.2,1);
+    }
+    .deck--map.open{transform:none}
+    .deck--map .deck-head{padding:14px}
+    .deck-title{display:none}
+    .back{display:inline-flex}
+
+    .fab{
+      display:inline-flex;align-items:center;
+      position:fixed;z-index:30;
+      right:var(--pad);bottom:calc(var(--pad) + env(safe-area-inset-bottom));
+      font-family:var(--mono);font-size:11px;font-weight:500;
+      letter-spacing:.14em;text-transform:uppercase;
+      color:var(--paper);background:var(--ink);
+      border:0;border-radius:2px;padding:11px 18px;cursor:pointer;
+      box-shadow:0 2px 14px rgba(0,0,0,.16);
+    }
+  }
+  @media (prefers-reduced-motion:reduce){
+    .deck--map{transition:none}
+  }
+  @media (prefers-reduced-motion:reduce){
+    .flap.turning .ch{animation:none}
+  }
+</style>
+</head>
+<body>
+
+<div class="frame">
+
+  <header class="masthead">
+    <span class="lead">
+      <span class="mark">Drinks I Sip</span>
+      <button class="pill" id="about-open" aria-haspopup="dialog">
+        <span class="mi" aria-hidden="true">info</span><span class="pill-text">About</span>
+      </button>
+    </span>
+    <span class="tally" id="tally"></span>
+  </header>
+
+  <section class="board" role="status" aria-live="polite">
+    <div class="sr" id="board-sr"></div>
+    <div class="board-main">
+      <div class="flaps" id="flaps" aria-hidden="true"></div>
+      <div class="readout" id="readout"></div>
+    </div>
+    <div class="plate">
+      <span class="plate-score" id="plate-score">—</span>
+      <span class="plate-scale">out of 10</span>
+      <span class="plate-price" id="plate-price"></span>
+    </div>
+  </section>
+
+  <div class="decks">
+
+    <section class="deck deck--map" id="deck-map" aria-hidden="false">
+      <div class="deck-head">
+        <span class="deck-title">Map</span>
+        <button class="ghost back" id="close-map">Back to list</button>
+        <button class="ghost" id="all">Show all</button>
+      </div>
+      <div id="map"></div>
+    </section>
+
+    <section class="deck deck--list">
+      <div class="deck-head"><span>Places</span><span id="count"></span></div>
+      <div class="list" id="list"></div>
+    </section>
+
+    <section class="deck deck--cup">
+      <div class="deck-head">
+        <span>Cup</span>
+        <span class="hold">
+          <button class="ghost" id="hold" aria-pressed="false">Hold cup</button>
+          <span class="grip" id="grip" data-state="none" hidden aria-hidden="true"><canvas class="arc" id="arc"></canvas><i></i><i></i></span>
+        </span>
+      </div>
+      <div id="stage"></div>
+    </section>
+
+  </div>
+
+  <button class="fab" id="open-map">Map</button>
+</div>
+
+<dialog class="sheet" id="about" aria-labelledby="about-title">
+  <div class="sheet-head">
+    <h2 id="about-title">About</h2>
+    <button class="icon-btn" id="about-close" aria-label="Close">
+      <span class="mi" aria-hidden="true">close</span>
+    </button>
+  </div>
+
+  <div class="sheet-body" tabindex="-1" autofocus>
+    <p>A hot chocolate in the winter, a coffee in the summer, and a cocktail
+       anytime is my favourite way to experience a new city. Moving to New York
+       exposed me to the largest catalogue of these drinks, and as such, I
+       wanted to find the best. This website is a running note of drinks I've
+       sipped, and at times, chugged.</p>
+
+    <p>Feel free to drop me recommendations.</p>
+
+    <h3 class="sheet-h">Methodology</h3>
+    <p class="lede">I graded each hot chocolate along three criteria, each
+       scored out of ten.</p>
+
+    <ul class="rubric">
+      <li>
+        <span class="mi" aria-hidden="true">water_drop</span>
+        <div>
+          <h4>Cocoa presence</h4>
+          <p>How full is the taste of the cocoa? Is the bitterness controlled?</p>
+        </div>
+      </li>
+      <li>
+        <span class="mi" aria-hidden="true">waves</span>
+        <div>
+          <h4>Body</h4>
+          <p>How close to just-right does the drink feel viscosity-wise?</p>
+        </div>
+      </li>
+      <li>
+        <span class="mi" aria-hidden="true">hourglass_empty</span>
+        <div>
+          <h4>Sustainability</h4>
+          <p>How quickly does enjoyment of the drink decay?</p>
+        </div>
+      </li>
+    </ul>
+
+    <h3 class="sheet-h">Sources</h3>
+    <dl class="credits">
+      <div><dt><span class="mi" aria-hidden="true">map</span>Basemap</dt>
+           <dd>OpenFreeMap</dd></div>
+      <div><dt><span class="mi" aria-hidden="true">apartment</span>Buildings</dt>
+           <dd>NYC Open Data</dd></div>
+      <div><dt><span class="mi" aria-hidden="true">local_cafe</span>Cups</dt>
+           <dd>three.js</dd></div>
+    </dl>
+
+    <div class="sheet-links">
+      <a class="sheet-link" href="mailto:avyayrk@gmail.com">
+        <span>Email me</span>
+        <span class="mi" aria-hidden="true">mail</span>
+      </a>
+      <button class="sheet-link" disabled>
+        <span>How I built this, on Substack</span>
+        <span class="soon-tag">Soon</span>
+      </button>
+      <a class="sheet-link" href="https://avyayrk.com" target="_blank" rel="noopener">
+        <span>Say hi to Avyay</span>
+        <span class="mi" aria-hidden="true">open_in_new</span>
+      </a>
+    </div>
+  </div>
+</dialog>
+
+<script>
+/* the list lives in places.js, shared with the cup configurator */
+
+let selected = 0;
+let mapReady = false;
+
+/* ------------------------------------------------------------ THE BOARD
+   A Solari unit turns its drum in order, so a letter far around the
+   alphabet takes longer to arrive than one nearby. That ordering is the
+   whole character of the thing — random glyph cycling reads as a slot
+   machine instead. */
+const DRUM = " ABCDEFGHIJKLMNOPQRSTUVWXYZÈ&'0123456789";
+const STEP = 34;   // ms per flap
+const LAG  = 22;   // ms of stagger between neighbouring cells
+
+/* One long row on desktop; two shorter rows on a phone. 18 is the
+   narrowest width that still wraps every name onto two lines at a word
+   boundary — "Glace Rockefeller Center" is the one that sets the floor. */
+const WIDE = Math.max(...PLACES.map(p => p.place.length));
+const NARROW_COLS = 18, NARROW_ROWS = 2;
+
+const narrow  = matchMedia('(max-width: 940px)');
+const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+
+const flaps = document.getElementById('flaps');
+let cols = 0, rows = 0, cells = [];
+
+function buildBoard(){
+  cols = narrow.matches ? NARROW_COLS : WIDE;
+  rows = narrow.matches ? NARROW_ROWS : 1;
+  flaps.style.setProperty('--cells', cols);
+  flaps.innerHTML = Array.from({length: cols * rows}, () =>
+    '<div class="flap blank"><span class="ch"></span></div>').join('');
+  cells = [...flaps.children].map(el => ({
+    el, ch: el.firstElementChild, at: 0, token: 0
+  }));
+}
+
+/* Break on spaces, not mid-word — a board that splits "CHOCO/LATE"
+   reads as broken rather than mechanical. */
+function layoutName(name){
+  if(rows === 1) return name.padEnd(cols).slice(0, cols).split('');
+
+  const lines = [];
+  let cur = '';
+  for(const word of name.split(' ')){
+    if(!cur) cur = word;
+    else if((cur + ' ' + word).length <= cols) cur += ' ' + word;
+    else { lines.push(cur); cur = word; }
+    while(cur.length > cols){ lines.push(cur.slice(0, cols)); cur = cur.slice(cols); }
+  }
+  if(cur) lines.push(cur);
+
+  const out = [];
+  for(let r = 0; r < rows; r++){
+    out.push(...(lines[r] || '').padEnd(cols).slice(0, cols).split(''));
+  }
+  return out;
+}
+
+buildBoard();
+
+function show(cell, idx){
+  const glyph = DRUM[idx];
+  cell.at = idx;
+  cell.ch.textContent = glyph === ' ' ? '' : glyph;
+  cell.el.classList.toggle('blank', glyph === ' ');
+}
+
+function turnTo(cell, target, delay){
+  const to = DRUM.indexOf(target);
+  const token = ++cell.token;
+
+  if(to < 0){                       // glyph isn't on the drum — just set it
+    cell.ch.textContent = target;
+    cell.el.classList.remove('blank');
+    return;
+  }
+  if(to === cell.at) return;
+  if(reduced.matches){ show(cell, to); return; }
+
+  let steps = (to - cell.at + DRUM.length) % DRUM.length;
+
+  setTimeout(function tick(){
+    if(cell.token !== token) return;              // a newer selection won
+    show(cell, (cell.at + 1) % DRUM.length);
+    cell.el.classList.remove('turning');
+    void cell.el.offsetWidth;                     // restart the animation
+    cell.el.classList.add('turning');
+    if(--steps > 0) setTimeout(tick, STEP);
+  }, delay);
+}
+
+function setBoard(place, instant){
+  document.getElementById('board-sr').textContent = place.place;
+  const glyphs = layoutName(place.place.toUpperCase());
+  glyphs.forEach((g, i) => {
+    if(instant){
+      const at = DRUM.indexOf(g);
+      if(at < 0){ cells[i].ch.textContent = g; cells[i].el.classList.remove('blank'); }
+      else show(cells[i], at);
+    } else {
+      turnTo(cells[i], g, i * LAG);
+    }
+  });
+}
+
+/* re-cut the board when the layout flips between one row and two */
+narrow.addEventListener('change', () => {
+  buildBoard();
+  setBoard(PLACES[selected], true);
+});
+
+function setReadout(p){
+  const bits = ['Hot chocolate', p.address];
+  if(p.height) bits.push(`${Math.round(p.height)} m`);
+  bits.push(p.visits > 1 ? `${p.visits} visits` : '1 visit');
+  const el = document.getElementById('readout');
+  el.innerHTML = bits.map(b => `<span>${b}</span>`).join('')
+    + (p.closed ? '<span class="shut">Now closed</span>' : '');
+
+  document.getElementById('plate-score').textContent = p.score.toFixed(1);
+  document.getElementById('plate-price').textContent = p.price ? `$${p.price.toFixed(2)}` : '';
+}
+
+/* ----------------------------------------------------------------- MAP */
+const map = new maplibregl.Map({
+  container:'map',
+  center:[-73.9885, 40.7480],
+  zoom:13, pitch:50, bearing:-18,
+  attributionControl:{ compact:true },
+  style:{
+    version:8,
+    sources:{ omt:{ type:'vector', url:'https://tiles.openfreemap.org/planet' } },
+    layers:[
+      { id:'bg', type:'background', paint:{ 'background-color':'#ffffff' } },
+      { id:'water', type:'fill', source:'omt', 'source-layer':'water',
+        paint:{ 'fill-color':'#f7f7f7' } },
+      { id:'park', type:'fill', source:'omt', 'source-layer':'park',
+        paint:{ 'fill-color':'#fcfcfc' } },
+      { id:'roads', type:'line', source:'omt', 'source-layer':'transportation',
+        filter:['!=',['get','brunnel'],'tunnel'],
+        paint:{ 'line-color':'#ededed',
+                'line-width':['interpolate',['linear'],['zoom'], 11,0.4, 16,2] } },
+      { id:'buildings-flat', type:'fill', source:'omt', 'source-layer':'building',
+        minzoom:13,
+        paint:{ 'fill-color':'#f4f4f4', 'fill-outline-color':'#ececec' } }
+    ]
+  }
+});
+map.addControl(new maplibregl.NavigationControl({ visualizePitch:true }), 'top-right');
+
+map.on('load', () => {
+  map.addSource('sips', {
+    type:'geojson',
+    data:{ type:'FeatureCollection', features: PLACES.map((p,i)=>({
+      type:'Feature',
+      geometry:{ type:'Point', coordinates:[p.lng,p.lat] },
+      properties:{ i, place:p.place }
+    })) }
+  });
+
+  map.addSource('sip-buildings', { type:'geojson', data:{ type:'FeatureCollection', features:[] } });
+
+  map.addLayer({
+    id:'sip-buildings', type:'fill-extrusion', source:'sip-buildings',
+    paint:{
+      'fill-extrusion-height':['get','height'],
+      'fill-extrusion-base':0,
+      'fill-extrusion-opacity':0.96,
+      'fill-extrusion-color':[
+        'case', ['==',['get','i'],['literal',0]], '#141414',
+        ['interpolate',['linear'],['get','height'],
+          0,'#d4d4d4', 40,'#b8b8b8', 120,'#989898', 250,'#7a7a7a']
+      ]
+    }
+  });
+
+  map.addLayer({ id:'sip-halo', type:'circle', source:'sips',
+    paint:{ 'circle-radius':12, 'circle-color':'#141414', 'circle-opacity':0.06 } });
+
+  map.addLayer({ id:'sip', type:'circle', source:'sips',
+    paint:{
+      'circle-radius':5,
+      'circle-color':['case',['==',['get','i'],['literal',0]],'#141414','#ffffff'],
+      'circle-stroke-width':1.5,
+      'circle-stroke-color':'#141414'
+    } });
+
+  map.on('click','sip', e => { select(e.features[0].properties.i, true); closeMap(); });
+  map.on('mouseenter','sip', ()=> map.getCanvas().style.cursor='pointer');
+  map.on('mouseleave','sip', ()=> map.getCanvas().style.cursor='');
+
+  loadSipBuildings();
+  mapReady = true;
+  overview(false);
+  select(0, false);
+});
+
+/* Real footprints from NYC Open Data — intersects() returns the single
+   building the pin stands in. height_roof is feet above grade. */
+const FOOTPRINTS = 'https://data.cityofnewyork.us/resource/5zhs-2jue.geojson';
+
+async function footprintAt(p, i){
+  const url = FOOTPRINTS
+    + '?$select=' + encodeURIComponent('the_geom,height_roof')
+    + '&$where=' + encodeURIComponent(`intersects(the_geom, 'POINT(${p.lng} ${p.lat})')`);
+  try{
+    const r = await fetch(url);
+    if(!r.ok) return null;
+    const f = (await r.json()).features?.[0];
+    if(!f) return null;
+    const ft = parseFloat(f.properties.height_roof);
+    const height = (isFinite(ft) && ft > 0 ? ft : 40) * 0.3048;
+    p.height = height;
+    return { type:'Feature', geometry:f.geometry, properties:{ i, place:p.place, height } };
+  }catch(e){ return null; }
+}
+
+async function loadSipBuildings(){
+  const found = (await Promise.all(PLACES.map(footprintAt))).filter(Boolean);
+  map.getSource('sip-buildings')?.setData({ type:'FeatureCollection', features:found });
+  setReadout(PLACES[selected]);          // heights have arrived
+}
+
+function paintPins(){
+  if(!map.getLayer('sip')) return;
+  map.setPaintProperty('sip','circle-color',
+    ['case',['==',['get','i'],['literal',selected]],'#141414','#ffffff']);
+}
+
+function paintBuildings(){
+  if(!map.getLayer('sip-buildings')) return;
+  map.setPaintProperty('sip-buildings','fill-extrusion-color',[
+    'case', ['==',['get','i'],['literal',selected]], '#141414',
+    ['interpolate',['linear'],['get','height'],
+      0,'#d4d4d4', 40,'#b8b8b8', 120,'#989898', 250,'#7a7a7a']
+  ]);
+}
+
+function overview(animate){
+  const b = PLACES.reduce((acc,p)=>acc.extend([p.lng,p.lat]),
+    new maplibregl.LngLatBounds([PLACES[0].lng,PLACES[0].lat],[PLACES[0].lng,PLACES[0].lat]));
+  map.fitBounds(b, {
+    padding:{ top:44, bottom:44, left:36, right:36 },
+    pitch:48, bearing:-18, maxZoom:14,
+    duration: animate ? 900 : 0
+  });
+}
+document.getElementById('all').addEventListener('click', ()=> overview(true));
+
+/* ----------------------------------------------------- MAP AS A SCREEN
+   On a phone the map is somewhere you go, pick a place, and come back
+   from — so opening it is a push and tapping a pin is the way home. */
+const deckMap = document.getElementById('deck-map');
+const fab     = document.getElementById('open-map');
+
+function openMap(){
+  if(!narrow.matches) return;
+  deckMap.classList.add('open');
+  deckMap.setAttribute('aria-hidden','false');
+  document.getElementById('close-map').focus();
+  map.resize();
+  setTimeout(()=> map.resize(), 320);   // again once the slide has landed
+}
+
+function closeMap(){
+  if(!deckMap.classList.contains('open')) return;
+  deckMap.classList.remove('open');
+  deckMap.setAttribute('aria-hidden','true');
+  fab.focus();
+}
+
+fab.addEventListener('click', openMap);
+document.getElementById('close-map').addEventListener('click', closeMap);
+/* ── about ────────────────────────────────────────────────────────────
+   A native <dialog> so focus trapping, the top layer and Escape come
+   for free. The page itself never scrolls, but the places list does —
+   so lock that too, and stop the modal's own scroll from chaining out.
+   ─────────────────────────────────────────────────────────────────── */
+const about = document.getElementById('about');
+
+document.getElementById('about-open').addEventListener('click', () => {
+  about.showModal();
+  /* after showModal — scrollTop does not stick on a display:none element */
+  about.querySelector('.sheet-body').scrollTop = 0;
+  document.body.classList.add('modal-open');
+});
+
+function closeAbout(){
+  about.close();
+}
+document.getElementById('about-close').addEventListener('click', closeAbout);
+
+/* clicking the backdrop lands on the dialog itself, not its contents */
+about.addEventListener('click', e => {
+  if(e.target === about) closeAbout();
+});
+
+/* fires however it closed — button, backdrop or Escape */
+about.addEventListener('close', () => {
+  document.body.classList.remove('modal-open');
+  document.getElementById('about-open').focus();
+});
+
+/* <dialog> closes itself on Escape, but close it explicitly rather than
+   trusting that — close() on a shut dialog is a no-op, so doing both is
+   harmless, and this way the key never falls through to the map sheet. */
+addEventListener('keydown', e => {
+  if(e.key !== 'Escape') return;
+  if(about.open){ closeAbout(); return; }
+  closeMap();
+});
+narrow.addEventListener('change', () => {
+  if(!narrow.matches) closeMap();
+  deckMap.setAttribute('aria-hidden','false');
+  map.resize();
+});
+
+/* ---------------------------------------------------------------- LIST */
+const list = document.getElementById('list');
+document.getElementById('count').textContent = PLACES.length;
+const tally = document.getElementById('tally');
+function setTally(){
+  tally.textContent = narrow.matches
+    ? `${PLACES.length} cups`
+    : `${PLACES.length} cups · Manhattan & Jersey City`;
+}
+setTally();
+narrow.addEventListener('change', setTally);
+
+list.innerHTML = PLACES.map((p,i)=>`
+  <button class="row" role="option" aria-selected="${i===0}" data-i="${i}">
+    <span>
+      <span class="row-name">${p.place}</span>
+      <span class="row-where">${p.address}${p.visits>1?` · ×${p.visits}`:''}${p.closed?' · closed':''}</span>
+    </span>
+    <span class="row-meta">
+      <span class="row-score">${p.score.toFixed(1)}</span>
+      ${p.price ? `<span class="row-price">$${p.price.toFixed(2)}</span>` : ''}
+    </span>
+  </button>`).join('');
+
+list.querySelectorAll('.row').forEach(r =>
+  r.addEventListener('click', ()=> select(+r.dataset.i, true)));
+
+function select(i, fly){
+  selected = i;
+  const p = PLACES[i];
+  list.querySelectorAll('.row').forEach(r =>
+    r.setAttribute('aria-selected', +r.dataset.i === i));
+  setBoard(p);
+  setReadout(p);
+  paintPins();
+  paintBuildings();
+  if(window.setSleeve) window.setSleeve(p);
+  // keep the chosen place in view: a card in the row on a phone, a row in the list otherwise
+  list.querySelector(`[data-i="${i}"]`).scrollIntoView({ block:'nearest', inline:'nearest', behavior: reduced.matches ? 'auto' : 'smooth' });
+  if(fly && mapReady) map.flyTo({ center:[p.lng,p.lat], zoom:15.4, pitch:58, duration:900 });
+}
+</script>
+
+<script type="importmap">
+{"imports":{
+  "three":"https://cdn.jsdelivr.net/npm/three@0.185.1/build/three.module.js",
+  "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.185.1/examples/jsm/"
+}}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { buildCup, VESSELS, DEFAULT_CUP, DEFAULT_LIQUID, setLiquid, makeLiquid, studio, sloshCup } from './cup.js';
+import { holdCup } from './hold.js';
+
+const el = document.getElementById('stage');
+const renderer = new THREE.WebGLRenderer({ antialias:true, alpha:true });
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+el.appendChild(renderer.domElement);
+
+const scene  = new THREE.Scene();
+studio(renderer);
+const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 100);
+camera.position.set(2.1, 1.9, 2.9);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 0.62, 0);
+controls.enablePan = false;
+controls.minDistance = 2.2;
+controls.maxDistance = 8;
+controls.maxPolarAngle = Math.PI * 0.52;
+controls.autoRotate = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+controls.autoRotateSpeed = 0.8;
+
+scene.add(new THREE.HemisphereLight(0xffffff, 0xdedede, 2.5));
+const key = new THREE.DirectionalLight(0xffffff, 1.4);
+key.position.set(2.5, 4, 2.5);
+scene.add(key);
+
+/* ── the cup ──────────────────────────────────────────────────────────
+   Geometry lives in cup.js, shared with the configurator, so what you
+   set in vessels.html is literally what renders here.
+   ─────────────────────────────────────────────────────────────────── */
+const disc = new THREE.Mesh(
+  new THREE.CircleGeometry(0.95, 64),
+  new THREE.MeshBasicMaterial({ color:0x000000, transparent:true, opacity:0.04 })
+);
+disc.rotation.x = -Math.PI / 2;
+disc.position.y = 0.001;
+scene.add(disc);
+
+/* ── the pad ──────────────────────────────────────────────────────────
+   While you hold cups, the cup rests on a pad: rings, ticks, ripples
+   and a sweep, drawn on a canvas each frame. Blue and turning while the
+   cup is on it; pick the cup up and it greys and winds down to a stop,
+   lighting up again when you bring it back over it. Fades in with the
+   framing.
+   ─────────────────────────────────────────────────────────────────── */
+const padCanvas = Object.assign(document.createElement('canvas'), { width:512, height:512 });
+const padCtx = padCanvas.getContext('2d');
+const padTex = new THREE.CanvasTexture(padCanvas);
+padTex.colorSpace = THREE.SRGBColorSpace;
+const pad = new THREE.Mesh(
+  new THREE.CircleGeometry(0.95, 64),
+  new THREE.MeshBasicMaterial({ map:padTex, transparent:true, depthWrite:false, opacity:0 })
+);
+pad.rotation.x = -Math.PI / 2;
+pad.position.y = -0.004;                 // just under the cup's base
+pad.visible = false;
+scene.add(pad);
+
+let padLive = 1, padT = 0, padDrawn = -1;   // live: 1 blue and moving, 0 grey and still
+function drawPad(dt, on){
+  padLive += ((on ? 1 : 0) - padLive) * 0.08;
+  if(Math.abs(padLive - (on ? 1 : 0)) < 1e-3) padLive = on ? 1 : 0;
+  if(!padLive && !padDrawn) return;      // grey and still: nothing changes
+  if(!still) padT += dt * padLive;        // so it winds down rather than stopping dead
+  padDrawn = padLive;
+
+  const k = padLive, t = padT, ctx = padCtx;
+  const rgb = [160 - 160 * k, 160 + 54 * k, 165 + 90 * k].map(Math.round).join(',');   // grey → cyan
+  const C = a => `rgba(${rgb},${a})`;
+  const ring = (r, w, a, dash = [], off = 0) => {
+    ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.lineWidth = w; ctx.strokeStyle = C(a);
+    ctx.setLineDash(dash); ctx.lineDashOffset = off; ctx.stroke();
+  };
+  ctx.setTransform(1, 0, 0, 1, 256, 256);
+  ctx.clearRect(-256, -256, 512, 512);
+  ctx.lineCap = 'round';
+
+  const fill = ctx.createRadialGradient(0, 0, 0, 0, 0, 250);
+  fill.addColorStop(0, C(0.22)); fill.addColorStop(0.55, C(0.1)); fill.addColorStop(1, C(0));
+  ctx.fillStyle = fill;
+  ctx.beginPath(); ctx.arc(0, 0, 250, 0, Math.PI * 2); ctx.fill();
+
+  if(k && ctx.createConicGradient){       // a sweep going round
+    const sweep = ctx.createConicGradient(t * 1.6, 0, 0);
+    sweep.addColorStop(0, C(0.4 * k)); sweep.addColorStop(0.14, C(0)); sweep.addColorStop(1, C(0));
+    ctx.fillStyle = sweep;
+    ctx.beginPath(); ctx.arc(0, 0, 238, 0, Math.PI * 2); ctx.fill();
+  }
+
+  ring(244, 2.5, 0.95);                           // rim
+  ring(228, 5, 0.55, [1, 11], -t * 40);           // a dotted track, running round
+  ctx.save(); ctx.rotate(-t * 0.25);              // ticks, turning the other way
+  for(let i = 0; i < 72; i++){
+    const long = i % 6 === 0;
+    ctx.rotate(Math.PI / 36);
+    ctx.beginPath(); ctx.moveTo(196, 0); ctx.lineTo(long ? 216 : 206, 0);
+    ctx.lineWidth = long ? 2.5 : 1.2; ctx.strokeStyle = C(long ? 0.9 : 0.5); ctx.setLineDash([]); ctx.stroke();
+  }
+  ctx.restore();
+  ring(178, 1.5, 0.7, [60, 18, 8, 18], t * 90);   // a dashed ring
+  for(let i = 0; i < 3; i++){                     // three arcs chasing round
+    const a = t * 1.2 + i * Math.PI * 2 / 3;
+    ctx.beginPath(); ctx.arc(0, 0, 156, a, a + 0.9);
+    ctx.lineWidth = 6; ctx.strokeStyle = C(0.85); ctx.setLineDash([]); ctx.stroke();
+  }
+  for(let i = 0; i < 2; i++){                     // ripples out from under the cup
+    const p = (t * 0.45 + i / 2) % 1;
+    ring(124 + p * 110, 1.5, (1 - p) * 0.6 * k);
+  }
+  ring(124, 3, 1);                                // where the cup stands
+  ring(98, 1, 0.45, [3, 6], t * 20);
+  padTex.needsUpdate = true;
+}
+
+const texLoader = new THREE.TextureLoader();
+const texCache  = new Map();
+const maxAniso  = renderer.capabilities.getMaxAnisotropy();
+
+function sleeveTexture(slug){
+  if(!slug) return null;
+  if(!texCache.has(slug)){
+    const t = texLoader.load(`assets/hot-chocolates/${slug}.png`, () => draw(current));
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = maxAniso;
+    texCache.set(slug, t);
+  }
+  return texCache.get(slug);
+}
+
+/* Unsaved edits in the configurator, previewed on the real page. This
+   is one browser's localStorage — visitors only ever see cups.js. */
+function previewCfg(place){
+  try{
+    const draft = JSON.parse(localStorage.getItem('drinks-i-sip.cups') || '{}');
+    return draft[place];
+  }catch(e){ return undefined; }
+}
+
+let cupGroup = null, current = null, cupH = 1;
+
+function draw(place){
+  if(!place) return;
+  current = place;
+
+  if(cupGroup){
+    scene.remove(cupGroup);
+    cupGroup.traverse(n => { if(n.geometry) n.geometry.dispose(); });
+  }
+
+  const cfg = { ...DEFAULT_CUP, ...DEFAULT_LIQUID, ...(place.cup || {}), ...(previewCfg(place.place) || {}) };
+  setLiquid(cfg);
+
+  cupGroup = buildCup({
+    ...cfg,
+    labelTexture: sleeveTexture(place.sleeve),
+    facing: Math.atan2(camera.position.x, camera.position.z)
+  });
+  scene.add(cupGroup);
+
+  cupH = (VESSELS[cfg.vessel] || VESSELS['Paper cup']).h;
+  controls.target.set(0, cupH * 0.5, 0);
+  fit();
+}
+
+/* ── hold cup ─────────────────────────────────────────────────────────
+   Pick the cup up with your hand through the webcam — see hold.js. The
+   camera is only asked for when the toggle goes on, and the cup stops
+   spinning while it's on so it holds still to be picked up.
+   ─────────────────────────────────────────────────────────────────── */
+const holdBtn = document.getElementById('hold');
+const gripEl = document.getElementById('grip');
+
+/* Plasma between the fingertips while a hand is in view and they're too
+   far apart: a few strands, each a slow wander of two sines (organic)
+   plus a fresh crackle every frame (electric), pinned at both circles.
+   Reduced motion keeps the shape and drops the flicker. */
+const arcEl = document.getElementById('arc'), arcCtx = arcEl.getContext('2d');
+const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+function drawArc(state, s, t){
+  const W = 56, H = 24, dpr = devicePixelRatio;
+  if(arcEl.width !== W * dpr){ arcEl.width = W * dpr; arcEl.height = H * dpr; }
+  arcCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  arcCtx.clearRect(0, 0, W, H);
+  if(state !== 'far') return;
+  if(still) t = 0;
+
+  const inset = (1 - s) * 18;
+  const x1 = 10 + inset, x2 = W - 10 - inset, y = H / 2;   // circle edges (r = 5, centres at 5 and 51)
+  const amp = (x2 - x1) / 36;                               // a shorter arc wanders less
+  arcCtx.shadowColor = 'rgba(255,40,70,.9)';
+  arcCtx.lineCap = arcCtx.lineJoin = 'round';
+  for(let k = 0; k < 3; k++){
+    arcCtx.beginPath();
+    for(let i = 0, N = 16; i <= N; i++){
+      const u = i / N, pin = Math.sin(Math.PI * u);
+      const off = pin * amp * (3 * Math.sin(u * 6 + t * .009 + k * 2.1)
+                             + 1.6 * Math.sin(u * 13 - t * .014 + k * 4.3)
+                             + (still ? 0 : (Math.random() - .5) * 2.4));
+      i ? arcCtx.lineTo(x1 + (x2 - x1) * u, y + off) : arcCtx.moveTo(x1, y);
+    }
+    arcCtx.lineWidth   = k ? .6 : 1.2;
+    arcCtx.shadowBlur  = k ? 4 : 7;
+    arcCtx.strokeStyle = k ? 'rgba(255,90,115,.55)' : 'rgb(255,40,70)';
+    arcCtx.stroke();
+  }
+}
+const spins = controls.autoRotate;
+let holding = null, spread = 1;   // spread eased, so the circles glide rather than jitter
+let low = 0, lowTo = 0;           // the framing: 0 the usual, 1 the cup in the lower half
+holdBtn.addEventListener('click', async () => {
+  if(holding){
+    holding.stop();
+    holding = null;
+    lowTo = 0;
+    controls.autoRotate = spins;
+    gripEl.hidden = true;
+    holdBtn.setAttribute('aria-pressed', 'false');
+    return;
+  }
+  holdBtn.disabled = true;
+  holdBtn.textContent = 'Loading hands';
+  lowTo = 1;                      // the cup moves down while the camera starts
+  controls.autoRotate = false;
+  try{
+    holding = await holdCup({ camera, cup: () => ({ group: cupGroup, h: cupH }), preview: el });
+    gripEl.hidden = false;
+    holdBtn.setAttribute('aria-pressed', 'true');
+    holdBtn.textContent = 'Hold cup';
+  }catch(e){
+    console.warn('hold cup:', e);
+    lowTo = 0;
+    controls.autoRotate = spins;
+    // say why, briefly — on a phone there's no console to look in
+    holdBtn.textContent = e.name === 'NotAllowedError' ? 'Camera blocked'
+                        : e.name === 'NotFoundError'   ? 'No camera'
+                        : "Couldn't start";
+    setTimeout(() => { if(!holding && !holdBtn.disabled) holdBtn.textContent = 'Hold cup'; }, 2500);
+  }
+  holdBtn.disabled = false;
+});
+
+/* the board calls this whenever the selection changes */
+window.setSleeve = draw;
+draw(PLACES[selected]);
+
+/* ── tiny cups on the map ─────────────────────────────────────────────
+   A transparent canvas over the map with its own context, rather than
+   drawing inside MapLibre's. map.project() already turns lng/lat into
+   screen pixels, so an orthographic camera in pixel space needs no
+   projection maths at all — the only trick is leaning each cup by
+   (90° - pitch) so it stands on the ground plane rather than facing us.
+
+   The tradeoff: no shared depth buffer, so cups always draw above the
+   buildings and are never occluded by a tower in front.
+   ─────────────────────────────────────────────────────────────────── */
+const mapEl = document.getElementById('map');
+const overlay = document.createElement('canvas');
+overlay.className = 'cup-overlay';
+mapEl.appendChild(overlay);
+
+const oRenderer = new THREE.WebGLRenderer({ canvas:overlay, antialias:true, alpha:true });
+oRenderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+
+const oScene = new THREE.Scene();
+oScene.add(new THREE.HemisphereLight(0xffffff, 0xdedede, 2.6));
+const oKey = new THREE.DirectionalLight(0xffffff, 1.3);
+oKey.position.set(1, 2.5, 1.5);
+oScene.add(oKey);
+
+const oCam = new THREE.OrthographicCamera(0, 1, 1, 0, -5000, 5000);
+oCam.position.z = 100;
+
+/* one LOD cup per place, built once; each gets its own liquid material
+   so a green cocoa somewhere doesn't recolour the whole city */
+const mapCups = PLACES.map((place, i) => {
+  const cfg  = { ...DEFAULT_CUP, ...DEFAULT_LIQUID, ...(place.cup || {}), ...(previewCfg(place.place) || {}) };
+  const mat  = makeLiquid();
+  setLiquid(cfg, mat);
+  const grp  = buildCup({ ...cfg, lod:'map', tint: place.tint, liquidMaterial: mat });
+  grp.visible = false;
+  oScene.add(grp);
+  return { i, place, grp, h: (VESSELS[cfg.vessel] || VESSELS['Paper cup']).h };
+});
+
+const sizeAt = z => Math.max(13, Math.min(58, 14 * Math.pow(2, (z - 12) / 2.5)));
+
+function syncMapCups(){
+  const w = mapEl.clientWidth, h = mapEl.clientHeight;
+  if(!w || !h) return;
+
+  if(overlay.width !== Math.round(w * oRenderer.getPixelRatio())){
+    oRenderer.setSize(w, h, false);
+    overlay.style.width = w + 'px';
+    overlay.style.height = h + 'px';
+  }
+  oCam.left = 0; oCam.right = w; oCam.top = h; oCam.bottom = 0;
+  oCam.updateProjectionMatrix();
+
+  const px   = sizeAt(map.getZoom());
+  const lean = (90 - map.getPitch()) * Math.PI / 180;
+
+  /* selected first, then bottom of the screen first — in a pitched view
+     the lower a pin sits the nearer it is, so it wins a collision */
+  const seen = map.getBounds();
+  const cand = mapCups
+    .map(c => ({ c, pt: map.project([c.place.lng, c.place.lat]) }))
+    .filter(o => o.pt.x > -70 && o.pt.x < w + 70 && o.pt.y > -90 && o.pt.y < h + 90)
+    .sort((a, b) => (b.c.i === selected) - (a.c.i === selected) || b.pt.y - a.pt.y);
+
+  mapCups.forEach(c => c.grp.visible = false);
+
+  const kept = [];
+  const gap  = px * 0.85;
+  for(const { c, pt } of cand){
+    const clash = kept.some(k => Math.hypot(k.x - pt.x, k.y - pt.y) < gap);
+    if(clash && c.i !== selected) continue;
+    kept.push(pt);
+
+    const scale = (px / c.h) * (c.i === selected ? 1.35 : 1);
+    c.grp.visible = true;
+    c.grp.position.set(pt.x, h - pt.y, c.i === selected ? 1 : 0);
+    c.grp.scale.setScalar(scale);
+    c.grp.rotation.x = lean;
+  }
+
+  oRenderer.render(oScene, oCam);
+}
+
+map.on('render', syncMapCups);
+new ResizeObserver(syncMapCups).observe(mapEl);
+
+/* fit the cup to whichever pane dimension is tighter */
+function fit(){
+  const w = el.clientWidth, h = el.clientHeight;
+  if(!w || !h) return;
+  renderer.setSize(w, h);
+  camera.position.copy(controls.target).add(new THREE.Vector3(0.62, 0.55, 0.86));
+  frame();
+}
+
+/* how far back the camera sits, along whichever way it's looking now. As
+   `low` goes 0 → 1 the cup is fitted to a band shrinking from the whole
+   stage to its lower half, and the view shifts down to put it there —
+   under your face while you hold it. */
+function frame(){
+  const w = el.clientWidth, h = el.clientHeight;
+  if(!w || !h) return;
+  const fh = h / (1 + low);
+  camera.aspect = w / fh;
+  camera.setViewOffset(w, fh, 0, fh - h, w, h);
+  pad.visible = low > 0;
+  pad.material.opacity = low;
+  disc.material.opacity = 0.04 * (1 - low);       // the pad stands in for the shadow
+  const R = Math.max((VESSELS[(current?.cup?.vessel) || 'Paper cup'] || VESSELS['Paper cup']).h * 0.62, 0.8);
+  const vFov = camera.fov * Math.PI / 180;
+  const hFov = 2 * Math.atan(Math.tan(vFov / 2) * camera.aspect);
+  const d = R / Math.tan(Math.min(vFov, hFov) / 2) * 1.2;
+  camera.position.sub(controls.target).setLength(d).add(controls.target);
+  controls.update();
+}
+new ResizeObserver(fit).observe(el);
+addEventListener('resize', fit);
+fit();
+
+let last = performance.now();
+(function tick(){
+  requestAnimationFrame(tick);
+  const now = performance.now(), dt = Math.min((now - last) / 1000, 0.1);
+  last = now;
+  if(low !== lowTo){
+    low = still || Math.abs(lowTo - low) < 1e-3 ? lowTo : low + (lowTo - low) * 0.1;
+    frame();
+  }
+  controls.update();
+  let lit = true;                 // the pad: lit unless the cup's held away from it
+  if(holding){
+    const grip = holding.update();
+    lit = grip.state !== 'close' || grip.over;
+    if(gripEl.dataset.state !== grip.state) gripEl.dataset.state = grip.state;
+    spread += (grip.spread - spread) * 0.3;
+    gripEl.style.setProperty('--s', spread.toFixed(3));
+    drawArc(grip.state, spread, now);
+  }
+  if(pad.visible) drawPad(dt, lit);
+  sloshCup(cupGroup, dt, camera);
+  renderer.render(scene, camera);
+})();
+</script>
+
+</body>
+</html>

@@ -3,15 +3,18 @@
    Scene units are metres from the page's origin: x east, y north, z altitude above sea level. */
 import { ShapeUtils, Vector2 } from 'https://cdn.jsdelivr.net/npm/three@0.185.1/build/three.module.js';
 
-const MATERIAL = { brick:0, brownstone:1, limestone:2, pale_brick:3, glass:4, stucco:5, granite:6, concrete:7, terracotta:8 };
+const MATERIAL = { brick:0, brownstone:1, limestone:2, pale_brick:3, glass:4, stucco:5, granite:6, concrete:7, terracotta:8, cast_iron:9 };
 const M = MATERIAL;
 const PARK_GREENS = ['#4f6b2c', '#5a7633', '#466229', '#62803a', '#3f5b2a', '#6b8540'];
 
 let O;   // { ox, oy, s }: the page's origin in mercator units, and mercator units per metre
 let HIDE = new Set();   // BINs that hand-built landmarks (landmarks/) draw instead
+let FOCUS = null;       // city.js's focus mask, if any: { data, w, h, x0, y1, res }, 0-255 in focus
+const inFocus = (x, y) => { if(!FOCUS) return 1; const { data, w, h, x0, y1, res } = FOCUS, i = (x - x0) / res | 0, j = (y1 - y) / res | 0;
+  return i >= 0 && j >= 0 && i < w && j < h ? data[j * w + i] / 255 : 0; };
 
 onmessage = async ({ data }) => {
-  if(data.origin){ O = data.origin; return; }
+  if(data.origin){ O = data.origin; FOCUS = data.focus; return; }
   if(data.hide){ HIDE = new Set(data.hide.map(Number)); return; }
   const { id, x, y, z, q } = data;
   try{
@@ -53,16 +56,62 @@ async function loadElevation(x, y, z){
 }
 
 /* ---------------------------------------------------------------- BUILDINGS */
-/* What the walls are made of. The Landmarks Preservation Commission recorded it for about half
-   the buildings; for the rest, guess from PLUTO's building class, the year and the height.
-   ponytail: the guess is a rule of thumb for Manhattan; facade colours from imagery would beat it. */
-function facade(material, cls, year, h, seed){
+/* What the walls are made of. tiles.py found it for about half of Manhattan's buildings (LPC, DOB facade
+   inspections, OpenStreetMap, NYCHA); for the rest, guess from PLUTO's building class, the year, the
+   height and whether it's uptown, with odds from how Manhattan's blocks look. r: random, per building.
+   ponytail: the odds are a rule of thumb; facade colours from street imagery would beat them. */
+const pick = (r, odds) => { for(const [p, m] of odds){ if((r -= p) < 0) return m; } return odds.at(-1)[1]; };
+const UPTOWN = (1 - Math.log(Math.tan(Math.PI / 4 + 40.765 * Math.PI / 360)) / Math.PI) / 2;   // 59th Street, in mercator y
+
+function facade(material, cls, year, h, r, my){
   if(material) return M[material];
-  const c = cls[0] || '';
-  if(year >= 1995 && h >= 45 || c && 'OH'.includes(c) && year >= 1958 && h >= 30) return M.glass;   // recent towers, post-war offices
-  if(year >= 1945) return h >= 30 && seed < 0.35 ? M.concrete : M.pale_brick;                          // white- and tan-brick slabs
-  if(c && 'ABS'.includes(c) && h < 22) return seed < 0.5 ? M.brownstone : M.brick;                     // row houses
-  return h >= 30 && seed < 0.4 ? M.limestone : M.brick;
+  const c = cls[0] || '-', old = year < 1945;
+  if(year >= 1995 && h >= 45) return M.glass;                                                        // recent towers
+  if('OH'.includes(c) && year >= 1958 && h >= 30) return pick(r, [[0.7, M.glass], [0.15, M.granite], [0.15, M.concrete]]);
+  if(year >= 2000) return pick(r, [[0.3, M.glass], [0.45, M.brick], [0.1, M.pale_brick], [0.1, M.stucco], [0.05, M.concrete]]);
+  if(!old) return h >= 30 ? pick(r, [[0.4, M.pale_brick], [0.35, M.brick], [0.25, M.concrete]])     // white-, tan- and red-brick slabs
+                          : pick(r, [[0.5, M.brick], [0.3, M.pale_brick], [0.1, M.stucco], [0.1, M.concrete]]);
+  if('ABS'.includes(c) && h < 22) return my < UPTOWN                                                  // row houses: brownstone uptown
+    ? pick(r, [[0.55, M.brownstone], [0.25, M.brick], [0.12, M.limestone], [0.08, M.stucco]])
+    : pick(r, [[0.65, M.brick], [0.2, M.brownstone], [0.1, M.stucco], [0.05, M.limestone]]);
+  if('CSD'.includes(c) && h < 28) return pick(r, [[0.8, M.brick], [0.1, M.pale_brick], [0.1, M.stucco]]);   // tenements, walk-ups
+  if('KLEFGWO'.includes(c) && h < 30)                                                                 // lofts, shops, warehouses
+    return pick(r, [[0.5, M.brick], [0.2, M.limestone], [0.15, M.pale_brick], [0.15, year && year < 1900 ? M.cast_iron : M.terracotta]]);
+  if(h >= 30) return pick(r, [[0.45, M.brick], [0.3, M.limestone], [0.15, M.pale_brick], [0.1, M.terracotta]]);
+  return pick(r, [[0.7, M.brick], [0.15, M.limestone], [0.15, M.stucco]]);
+}
+
+/* Wall colours (sRGB) as weathered NYC facades look in daylight, by material, and for brick (with its
+   mortar) by era: before 1900, 1900-44, 1945-74, 1975-99, 2000 on. A building picks one (repeats weigh
+   more), or takes the colour tiles.py found, then turns it a little lighter or darker and warmer or
+   cooler, so no two neighbours match. */
+const RGB = s => s.split(' ').map(h => [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16)));
+const PALETTE = [
+  [RGB('914d40 975543 864d41 9f5d49 8c4c3f 9a6250 7d463c 945b49 835648 9c6a55 765245 cecac0 90483e b7ad9b 646566'),  // red; some painted
+   RGB('914d40 975543 835648 765245 8b5f4d 6c4d41 9c6a55 a2735f 796354 b0a28b baab93 beb194 ab9c86 926853 c5baa1'),  // red, brown, orange, tan
+   RGB('905b49 855646 98614c 9f684e 7a5245 beb199 b2a997 b0a28b d0cbbf c8c4b6 d6d1c6 835648'),                      // red-brown, beige, white
+   RGB('765b4c 685247 855646 915648 b0a28e baae9a b68a73 926853 5f4d45'),                                           // brown, tan, salmon
+   RGB('914d40 835749 949089 a39e96 7a7670 765b4c b0a28e 685247 9f5d49')],                                          // red, grey, brown
+  RGB('664433 6f4a3a 7a5243 85604f 5e4034 8f6655 6d5044 735040 805a49'),               // brownstone, chocolate to pink
+  RGB('cfc4ab c7bba0 d8cfb9 bdb29b b5ab98 cec3ac c1b8a5 dcd3bf'),                      // limestone and marble
+  RGB('d8d3c6 cfcabb e0dbcf d0c6ae c2b195 beac8e ae9c84 beb4a1 c4b38b a9a49a cbbfa1'), // white, cream, buff, tan, yellow brick
+  RGB('4f5459 6c7177 3a3733 8a8d90 2f3133 5b5650'),                                    // curtain-wall metal
+  RGB('d7ccb0 ddd9cf c2b6a0 a5a39d c0aa7f c49379 a3ad97 cfc3ab b8b4aa'),               // stucco and paint
+  RGB('8d8781 a58d82 6d6965 4a4644 9b9690 7e6a62 b0a89f'),                             // granite: grey, pink, black
+  RGB('a9a59d b8b3a8 9c988f c6c1b5 8a877f afa89a'),                                    // concrete
+  RGB('d9cfb6 e1dac8 c8ba9d c9a98a b2a388 d2c9b2'),                                    // glazed terra cotta
+  RGB('d5cbb3 dedad0 b1b0aa 8d8d89 c3b89f 353433 3c4a3f 9aa5ab d0c4a8')];              // painted cast iron
+const ROOFS = RGB('4a4846 52504d 5c5a57 64625e 6e6b66 7a7874 868480 94928d 9f9e99 aaa9a4 8a7d70');   // tar, gravel, silver coat, pavers
+const hex = s => [1, 3, 5].map(i => parseInt(s.slice(i, i + 2), 16));
+const shade = ([r, g, b], u, v, k) => { const l = 1 + k * (u - 0.5), w = k * (v - 0.5) / 3;
+  return [r * l * (1 + w), g * l, b * l * (1 - w), 255].map(c => Math.min(255, Math.round(c))); };
+
+function paint(type, year, h, colour, roof, rnd){
+  const tower = year >= 1900 && year < 1945 && h >= 60 && rnd(6) < 0.75;   // pre-war towers: mostly buff and tan brick
+  const pal = type === M.brick && !tower ? PALETTE[0][year < 1900 ? 0 : year < 1945 ? 1 : year < 1975 ? 2 : year < 2000 ? 3 : 4]
+            : PALETTE[type === M.brick ? M.pale_brick : type];
+  return [shade(colour ? hex(colour) : pal[rnd(1) * pal.length | 0], rnd(2), rnd(3), colour ? 0.12 : 0.24),
+          shade(roof ? hex(roof) : ROOFS[rnd(4) * ROOFS.length | 0], rnd(5), 0.5, 0.15)];
 }
 
 // Storey height from PLUTO's floor count, with a taller ground floor; a typical height when it's missing.
@@ -107,28 +156,93 @@ function facades(r, codes){
 
 const ringArea = r => r.reduce((a, p, i) => { const q = r[(i + 1) % r.length]; return a + p[0]*q[1] - q[0]*p[1]; }, 0);
 
+// which side of the line A→B (e = B - A) a face lies on: +1 if its direction f into the face is along cross(n, e)
+const side = (n, f, e) => Math.sign((n[1] * e[2] - n[2] * e[1]) * f[0] + (n[2] * e[0] - n[0] * e[2]) * f[1] + (n[0] * e[1] - n[1] * e[0]) * f[2]) || 1;
+
 function grow(arr, n){ if(arr.length >= n) return arr; const out = new arr.constructor(Math.max(n, arr.length * 2)); out.set(arr); return out; }
 
 /* Walls, roofs, cornices and stoops. Per vertex: aFacade = (position along the facade in bays from
    the first bay's edge, or metres on blank walls, cornices and stoops; metres above grade; level
    height), aInfo = (material, seed, storey height in decimetres, part: 0 wall, 1 roof, 2 cornice,
-   3 stoop), aBay = (bays, bay width in decimetres, style, wall code | 4 shops | 8 cornice).
-   Also each building's BIN, and where its triangles start in idx. */
+   3 stoop), aBay = (bays, bay width in decimetres, style, wall code | 4 shops | 8 cornice), aTint = the
+   wall's colour (the roof's on roofs), sRGB. Also each building's BIN, and where its triangles start in idx.
+   And the edges city.js inks (inkRing): each roof's outline, the corners where a facade turns, and the foot
+   of every street wall; inkA = the ends, inkF = the two faces that meet there, each as its normal (int8 /127)
+   and w = ±64 by which side of the line it lies (the sign of cross(normal, B - A) · into the face), ±127 on
+   the first face to have it inked even on no silhouette (a party wall's line across the roofs); inkLen =
+   how much each line matters, its length (less for the feet of walls, so they go first with distance),
+   most first. */
 function buildings(list, merc, metres, elevation){
   let pos = new Float32Array(1 << 16), nor = new Int8Array(1 << 16), fac = new Float32Array(1 << 16),
-      info = new Uint8Array(1 << 16), bay = new Uint8Array(1 << 16), idx = new Uint32Array(1 << 16), nv = 0, ni = 0;
+      info = new Uint8Array(1 << 16), bay = new Uint8Array(1 << 16), tint = new Uint8Array(1 << 16), idx = new Uint32Array(1 << 16), nv = 0, ni = 0;
+  let colours;                                                   // this building's [wall, roof]
   const vert = (x, y, z, nx, ny, nz, u, v, H, a, w) => {
     pos = grow(pos, nv * 3 + 3); nor = grow(nor, nv * 3 + 3); fac = grow(fac, nv * 3 + 3);
-    info = grow(info, nv * 4 + 4); bay = grow(bay, nv * 4 + 4);
+    info = grow(info, nv * 4 + 4); bay = grow(bay, nv * 4 + 4); tint = grow(tint, nv * 4 + 4);
     pos.set([x, y, z], nv * 3); nor.set([nx * 127, ny * 127, nz * 127], nv * 3); fac.set([u, v, H], nv * 3);
-    info.set(a, nv * 4); bay.set(w, nv * 4);
+    info.set(a, nv * 4); bay.set(w, nv * 4); tint.set(colours[a[3] === 1 ? 1 : 0], nv * 4);
     return nv++;
   };
   const tri = (a, b, c) => { idx = grow(idx, ni + 3); idx[ni++] = a; idx[ni++] = b; idx[ni++] = c; };
   const quad = (a, b, c, d) => { tri(a, b, c); tri(a, c, d); };
   const bins = new Uint32Array(list.length), start = new Uint32Array(list.length + 1);
+  let inkA = new Float32Array(1 << 14), inkF = new Int8Array(1 << 13), inkW = new Float32Array(1 << 11), nl = 0;
+  let inked = true;                                              // this building is (partly) in focus
+  const line = (a, b, n1, f1, n2, f2, flag = 0, weight = 1) => {
+    if(!inked) return;
+    inkA = grow(inkA, nl * 6 + 6); inkF = grow(inkF, nl * 8 + 8); inkW = grow(inkW, nl + 1);
+    inkA.set(a, nl * 6); inkA.set(b, nl * 6 + 3);
+    const e = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    inkF.set([...n1.map(c => c * 127), side(n1, f1, e) * (flag ? 127 : 64), ...n2.map(c => c * 127), side(n2, f2, e) * 64], nl * 8);
+    inkW[nl++] = weight * Math.hypot(...e);
+  };
+  const UP = [0, 0, 1], DOWN = [0, 0, -1];
+  /* A ring's ink: the roof's outline at topZ and the street walls' feet, with near-straight stretches
+     (DoITT outlines carry many vertices) drawn as one stroke wherever the outline strays under 0.3 m from
+     it; and the corners that turn by 25° or more, gathered per building in posts (see inkPosts). */
+  const inkRing = (r, edges, topZ, z0, posts) => {
+    const n = edges.length, at = k => edges[(k + n) % n], end = e => r[(e.i + 1) % r.length];
+    const corner = k => { const q = at(k - 1), e = at(k); return q !== e && q.dx * e.dx + q.dy * e.dy < 0.906 * q.len * e.len; };
+    const k0 = Math.max(0, edges.findIndex((e, k) => corner(k) || e.code !== at(k - 1).code));
+    for(let s = 0; s < n;){
+      const e = at(k0 + s), [ax, ay] = r[e.i];
+      let t = s + 1;
+      for(; t < n; t++){
+        const f = at(k0 + t);
+        if(f.code !== e.code || corner(k0 + t)) break;
+        const [bx, by] = end(f), L = Math.hypot(bx - ax, by - ay);
+        let ok = L > 0;
+        for(let u = s + 1; ok && u <= t; u++){ const [px, py] = r[at(k0 + u).i]; ok = Math.abs((px - ax) * (by - ay) - (py - ay) * (bx - ax)) / L < 0.3; }
+        if(!ok) break;
+      }
+      const [bx, by] = end(at(k0 + t - 1)), L = Math.hypot(bx - ax, by - ay);
+      s = t;
+      if(L < 0.4) continue;
+      const out = [(by - ay) / L, -(bx - ax) / L, 0];
+      line([ax, ay, topZ], [bx, by, topZ], UP, out.map(c => -c), out, DOWN, e.code === 1 ? 1 : 0);
+      if(e.code === 3) line([ax, ay, z0], [bx, by, z0], out, UP, UP, out, 0, 0.35);
+    }
+    // and where a curved front bends (3-25°), a soft corner city.js inks only on the silhouette
+    for(let k = 0; k < n; k++) if(corner(k) || at(k - 1).dx * at(k).dx + at(k - 1).dy * at(k).dy < 0.9986 * at(k - 1).len * at(k).len){
+      const q = at(k - 1), e = at(k), [x, y] = r[e.i], key = Math.round(x * 5) + ',' + Math.round(y * 5);
+      (posts.get(key) || posts.set(key, []).get(key)).push({ x, y, top:topZ, q, e, seam:q.code === 2 || e.code === 2, inside:q.code === 2 && e.code === 2 });
+    }
+  };
+  /* DoITT splits a building into parts by height, so one corner can belong to several. Each is inked once,
+     on the tallest part's faces, and only above the parts that abut a taller one there: below them it is the
+     seam between two parts in one flat facade. A corner walled in on both sides is never inked. */
+  const inkPosts = (posts, ground) => {
+    for(const list of posts.values()){
+      const t = list.reduce((a, b) => b.top > a.top ? b : a);
+      if(t.inside) continue;
+      const z0 = Math.max(ground, ...list.filter(c => c !== t && c.seam).map(c => c.top));
+      if(t.top - z0 < 0.5) continue;
+      const { x, y, q, e } = t;
+      line([x, y, z0], [x, y, t.top], [q.nx, q.ny, 0], [-q.dx / q.len, -q.dy / q.len, 0], [e.nx, e.ny, 0], [e.dx / e.len, e.dy / e.len, 0]);
+    }
+  };
 
-  list.forEach(([material, floors, cls, year, levels, bin], li) => {
+  list.forEach(([material, floors, cls, year, levels, bin, colour, roofColour], li) => {
     start[li] = ni;
     bins[li] = bin || 0;
     if(HIDE.has(+bin)) return;                                  // a landmark stands here instead
@@ -140,9 +254,10 @@ function buildings(list, merc, metres, elevation){
     });
     let ground = Infinity;
     for(const [, pts] of rings) for(const [mx, my] of pts) ground = Math.min(ground, elevation(mx, my));
-    const [sx, sy] = rings[0][1][0], seed = Math.abs(Math.sin(sx * 9.7e6 + sy * 3.1e6) * 43758.5453) % 1;
+    const [sx, sy] = rings[0][1][0], rnd = k => Math.abs(Math.sin(sx * 9.7e6 + sy * 3.1e6 + k * 17.13) * 43758.5453) % 1, seed = rnd(0);
     const top = Math.max(...rings.map(r => r[0]));
-    const type = facade(material, cls, year, top, seed);
+    const type = facade(material, cls, year, top, seed, sy);
+    colours = paint(type, year, top, colour, roofColour, rnd);
     const base = ground - 4;                                     // walls run below grade to meet any slope
 
     // each outer ring with the holes that follow it, in scene metres: outer counter-clockwise, holes clockwise
@@ -159,6 +274,7 @@ function buildings(list, merc, metres, elevation){
       return [h, local.map(([r, codes]) => [r, facades(r, codes)])];
     }).filter(([, local]) => local.length);
 
+    inked = parts.some(([, local]) => local[0][0].some(([x, y]) => inFocus(x, y) > 0.02));   // no ink for what's wholly out of focus
     let front = 0, back = 0;
     for(const [, local] of parts) for(const [, { runs }] of local) for(const run of runs)
       if(run.code === 3) front = Math.max(front, run.len); else if(!run.code) back = Math.max(back, run.len);
@@ -201,6 +317,7 @@ function buildings(list, merc, metres, elevation){
       });
     };
 
+    const posts = new Map();
     for(const [h, local] of parts){
       const topZ = ground + h, cor = h >= 7 && CORNICE[st];
       for(const [r, { edges, runs }] of local){
@@ -223,6 +340,7 @@ function buildings(list, merc, metres, elevation){
           if(st === S.row && run.code === 3 && n >= 2) stoop(r, run, p + ((sd < 128 ? 0 : n - 1) + 0.5) * b, Math.min(1.7, b), h);
         }
         if(cor) cornices(r, edges, topZ, cor);
+        inkRing(r, edges, topZ, ground, posts);
       }
 
       const flat = local.flatMap(([r]) => r), k = nv, w = [0, 10, st, 0];
@@ -235,10 +353,16 @@ function buildings(list, merc, metres, elevation){
         tri(k + i, up ? k + j : k + l, up ? k + l : k + j);
       }
     }
+    inkPosts(posts, ground);
   });
   start[list.length] = ni;
+  // most first, so city.js can draw just the lines long enough to show at the tile's distance
+  const order = Uint32Array.from({ length:nl }, (_, i) => i).sort((a, b) => inkW[b] - inkW[a]);
+  const A2 = new Float32Array(nl * 6), F2 = new Int8Array(nl * 8), L2 = new Float32Array(nl);
+  order.forEach((j, i) => { A2.set(inkA.subarray(j * 6, j * 6 + 6), i * 6); F2.set(inkF.subarray(j * 8, j * 8 + 8), i * 8); L2[i] = inkW[j]; });
   return { pos:pos.slice(0, nv * 3), nor:nor.slice(0, nv * 3), fac:fac.slice(0, nv * 3), info:info.slice(0, nv * 4),
-           bay:bay.slice(0, nv * 4), idx:idx.slice(0, ni), bin:bins, start };
+           bay:bay.slice(0, nv * 4), tint:tint.slice(0, nv * 4), idx:idx.slice(0, ni), bin:bins, start,
+           inkA:A2, inkF:F2, inkLen:L2 };
 }
 
 /* -------------------------------------------------------------------- TREES */

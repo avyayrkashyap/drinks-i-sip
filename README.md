@@ -1,16 +1,44 @@
 # Drinks I Sip
 
-Hot chocolates and other drinks I've had around New York, on a map and on a
-shelf. Two pages, no build step, no dependencies.
+Hot chocolates and other drinks I've had around New York, floating over a
+model of the city, on a board and on a shelf. No build step, no dependencies.
 
 | Page | What it is |
 | --- | --- |
-| `index.html` | The board — a split-flap display, a 3D map of the buildings I drank in, and a paper cup wearing each place's sleeve. |
+| `index.html` | The city — a 3D model of Manhattan from open data, with every cup floating over the place it came from. Pick one for its card; hold it and the screen becomes the camera. |
+| `board.html` | The board — a split-flap display, a 3D map of the buildings I drank in, and a paper cup wearing each place's sleeve. |
+| `nyc.html` | The city model on its own, with the view kept in the URL (not linked; the homepage's Explore City does this in place). |
+| `hold.html` | Holding a cup in front of the camera, on its own. |
+| `vessels.html` | The cup configurator; it writes `cups.js`. |
 | `drawings.html` | The original shelf — one hand-drawn cup per drink, filterable by kind. |
 
-## The board (`index.html`)
+## The city (`index.html`)
 
-Add a place to the `PLACES` array:
+The map and the city come from `city-map.js` and `city.js` (shared with
+`nyc.html`); the buildings, trees and statues are pre-built tiles in `tiles/`
+(`scripts/tiles.py`), the streets are in `streets/` (`scripts/streets.py`), and
+the hand-modelled landmarks and bridges are in `landmarks/`. The page itself is
+`home.js`: Manhattan lies across the screen (the Bronx left, the Battery right)
+under one evenly spaced row of cups, in the order their places come along the
+island. Dragging or scrolling moves the row, it settles on the cup in the middle,
+the camera glides to that place at a fixed zoom and tilts down onto it, and a
+line drops from the cup to the building. Once it's still, the camera swings round
+to that place's best angle, worked out from the tiles: a three-quarter view of its
+street front that its neighbours don't hide, turned to keep a bridge in the
+frame whenever one is in reach, and zoomed in when a landmark stands close by. Everything outside Manhattan fades to
+an underdrawing (`focus: MANHATTAN`). View Tray flies every cup off the row onto a
+wooden tray, in the same order, each beside a card with its details; clicking one
+goes back to it in the city. About carries the rating method and sources. Explore City
+slides the panel's paper off the edges and sends the cups away, so the map can be
+dragged, zoomed and turned freely from where it was; coming back drops the cups in
+again on the one nearest wherever you got to. While the city loads, hot chocolate
+pours into a cup (filling with the tiles that have arrived); then it floods the
+panel and drains away as the cups drop in. All of it is three.js, inked like the cups. Places and cups come from `places.js`
+and `cups.js`, the same lists the board uses.
+
+## The board (`board.html`)
+
+Add a place to the `PLACES` array in `places.js`:
 
 ```js
 {
@@ -68,5 +96,5 @@ empty and they simply don't render. A cup without an `address` isn't clickable.
 python3 -m http.server 8000
 ```
 
-Both pages need to be served over HTTP — opening the file directly breaks the
+Every page needs to be served over HTTP — opening the file directly breaks the
 map tiles and the footprint lookup.

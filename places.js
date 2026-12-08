@@ -1,5 +1,5 @@
-/* The one list. Loaded by index.html (the board) and vessels.html (the
-   cup configurator), so the two can never drift apart.
+/* The one list. Loaded by index.html (the city), board.html, hold.html and vessels.html (the
+   cup configurator), so they can never drift apart.
 
    cup — optional, set in vessels.html:
      vessel  "Paper cup" | "Tumbler" | "Bell glass" | "Mug" | "Goblet"

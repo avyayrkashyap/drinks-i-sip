@@ -77,7 +77,7 @@
 
 <script type="module">
 import * as THREE from 'three';
-import { buildCup, VESSELS, DEFAULT_CUP, DEFAULT_LIQUID, setLiquid } from './cup.js';
+import { buildCup, VESSELS, DEFAULT_CUP, DEFAULT_LIQUID, setLiquid, studio, sloshCup } from './cup.js';
 import { holdCup } from './hold.js';
 
 /* ── places ───────────────────────────────────────────────────────── */
@@ -97,6 +97,7 @@ renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 el.appendChild(renderer.domElement);
 
 const scene  = new THREE.Scene();
+studio(renderer);
 const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 100);
 scene.add(new THREE.HemisphereLight(0xffffff, 0xdedede, 2.5));
 const key = new THREE.DirectionalLight(0xffffff, 1.4);
@@ -153,8 +154,13 @@ new ResizeObserver(fit).observe(el);
 
 /* ── holding it — see hold.js ─────────────────────────────────────── */
 select(0);
-let holding = null;
-renderer.setAnimationLoop(() => { holding?.update(); renderer.render(scene, camera); });
+let holding = null, last = 0;
+renderer.setAnimationLoop(t => {
+  holding?.update();
+  sloshCup(cupGroup, (t - last) / 1000, camera);
+  last = t;
+  renderer.render(scene, camera);
+});
 
 const state = document.getElementById('hands-state');
 holdCup({ camera, cup: () => ({ group: cupGroup, h: vesselH }), preview: document.getElementById('hands') })

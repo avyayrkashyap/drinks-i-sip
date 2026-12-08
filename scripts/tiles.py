@@ -7,18 +7,22 @@ Writes tiles/index.json and tiles/15/<x>/<y>.json, one per z15 map tile (~0.93 k
 Sources, all NYC open data:
   Building Footprints (5zhs-2jue)      outline, roof height, year, DOITT ID, BIN, tax lot
   DoITT 3D Building Model (2014)       every roof level -> setbacks, podiums, bulkheads
-  LPC Building Database (gpmc-yuvp)    facade material of designated buildings
-  PLUTO (64uk-42ks)                    floor count, building class, year
+  LPC Building Database (gpmc-yuvp)    facade material, and its colour when named, of designated buildings
+  DOB facade inspections (xubg-57si)   wall material of buildings over six storeys
+  PLUTO (64uk-42ks)                    floor count, building class, year; NYCHA's ownership
   Forestry Tree Points (hn5i-inap)     street trees
   park-trees.json                      Central Park trees from the 2017 LiDAR (scripts/park_trees.py)
   NYC Parks Monuments (6rrm-vxj9)      statues: kind, recorded dimensions, materials
-  OpenStreetMap (Overpass)             statues, busts and obelisks NYC Parks doesn't look after
+  OpenStreetMap (Overpass)             statues, busts and obelisks NYC Parks doesn't look after;
+                                       building:material, building:colour, roof:colour
   Street Centerline (inkn-q76z)        which walls face a street
 
 Tile: {"b": [building, ...], "t": [tree, ...], "s": [statue, ...]}. Coordinates are integers in 1/8192 of the tile,
 from its north-west corner (~0.11 m).
-  building = [material, floors, class, year, [level, ...], bin]
-             bin is the Building Identification Number (0 if unknown), always last
+  building = [material, floors, class, year, [level, ...], bin, colour, roof]
+             bin is the Building Identification Number (0 if unknown). colour and roof are the walls'
+             and roof's '#rrggbb' where the data names one (colour 0 when only the roof is known);
+             each is left off when unknown, so most records end at bin
   level    = [height_m, [x0, y0, x1, y1, ...], walls]
              one per roof level, each extruded from the ground; a ring may be followed by its
              courtyard holes (height -1). Outer rings run counter-clockwise on the map, holes clockwise.
@@ -31,7 +35,7 @@ from its north-west corner (~0.11 m).
   statue   = [x, y, kind, figure_h, pedestal_h, pedestal_w, pedestal_d, figure_material, pedestal_material]
              kind and materials index STATUE_KINDS and STATUE_MATERIALS; sizes in metres
 """
-import io, json, math, os, re, subprocess, sys, urllib.parse, zlib, zipfile
+import colorsys, io, json, math, os, re, subprocess, sys, urllib.parse, zlib, zipfile
 import xml.etree.ElementTree as ET
 from concurrent.futures import ProcessPoolExecutor
 import numpy as np
@@ -50,13 +54,14 @@ DELIVERY_AREAS = [5, 9, 10, 12, 13, 14, 15, 19, 20]      # the model's tiles tha
 
 # ------------------------------------------------------------------ helpers
 def curl(*args):
-    return subprocess.run(['curl', '-sfL', '--retry', '5', '--retry-all-errors', '--max-time', '900', *args],
+    # Overpass answers 406 to curl's default User-Agent
+    return subprocess.run(['curl', '-sfL', '-A', 'nyc-model-tiles/1.0', '--retry', '8', '--retry-all-errors', '--max-time', '900', *args],
                           capture_output=True, check=True).stdout
 
 
 def soda(work, dataset, select, where):
     """Every matching row, paged and cached. curl, not urllib: python.org builds on macOS lack root certs."""
-    path = os.path.join(work, f'{dataset}.json')
+    path = os.path.join(work, f'{dataset}-{zlib.crc32((select + where).encode()):08x}.json')   # a new query, a new cache
     if os.path.exists(path):
         return json.load(open(path))
     rows, offset = [], 0
@@ -103,15 +108,68 @@ def simplify(ring, tol):
 
 
 # LPC writes materials as prose ("Rusticated Limestone", "Iron-Spot Roman Brick"); first match wins.
-MATERIALS = [(r'brownstone', 'brownstone'), (r'granite', 'granite'), (r'concrete|cast stone', 'concrete'),
+# 'Steel Frame' is the structure, not the skin, so it says nothing.
+MATERIALS = [(r'brownstone', 'brownstone'), (r'granite|schist', 'granite'), (r'concrete', 'concrete'),
              (r'marble|limestone|sandstone|ashlar|stone', 'limestone'),
-             (r'terra.?cotta', 'terracotta'), (r'stucco', 'stucco'), (r'glass|metal|steel|alumin', 'glass'),
-             (r'\b(buff|tan|yellow|white|light|cream|beige|grey|gray|ivory)\b.*brick', 'pale_brick'), (r'brick', 'brick')]
+             (r'terra.?cotta', 'terracotta'), (r'stucco|plaster', 'stucco'), (r'cast.?iron|^iron$', 'cast_iron'),
+             (r'glass|metal|alumin', 'glass'),
+             (r'\b(buff|tan|yellow|white|light|cream|beige|grey|gray|ivory|blonde)\b.*brick', 'pale_brick'), (r'brick|masonry', 'brick')]
+# Colour words in the same prose, as weathered NYC facades look in daylight (sRGB; brick with its mortar)
+COLOUR_WORDS = [(r'white|glazed', '#d8d4c8'), (r'black', '#3c3532'), (r'gr[ae]y', '#9a958c'), (r'iron.?spot', '#7f6656'),
+                (r'orange', '#a86c4d'), (r'yellow|blonde', '#beb08f'), (r'buff', '#baab91'), (r'beige|cream|light', '#bfb5a3'),
+                (r'\btan\b', '#ac9d87'), (r'brown|dark', '#775648'), (r'pink|rose', '#b88a7c'), (r'\bred\b|philadelphia', '#925242')]
 
 
-def material(text):
-    text = (text or '').lower()
-    return next((cat for pat, cat in MATERIALS if re.search(pat, text)), '')
+def material(*texts):
+    """(material, '#rrggbb' or '') from LPC's primary then secondary material."""
+    for text in texts:
+        text = (text or '').lower()
+        cat = '' if 'cornice' in text else next((cat for pat, cat in MATERIALS if re.search(pat, text)), '')
+        if cat:
+            return cat, next((c for pat, c in COLOUR_WORDS if re.search(pat, text.replace('brownstone', ''))), '')
+    return '', ''
+
+
+# DOB facade inspections (FISP) for buildings over six storeys: the wall's materials and construction
+def fisp_material(r):
+    mats = [m.strip() for m in (r.get('exterior_wall_material_s_') or '').upper().split(';') if m.strip() not in ('', 'OTHER')]
+    kind = ' '.join(r.get(k) or '' for k in ('exterior_wall_type_s_', 'exterior_wall_type_other_description')).upper()
+    if set(mats) <= {'GLASS', 'METAL'} and (mats or re.search('CURTAIN|WINDOW WALL', kind)):   # a masonry curtain wall is brick
+        return 'glass'
+    first = mats[0] if mats else 'BRICK' if 'BRICK' in kind else 'NATURAL STONE' if re.search('STONE|GRANITE|MARBLE', kind) else ''
+    if first == 'NATURAL STONE':
+        return 'granite' if 'GRANITE' in kind else 'limestone'
+    return {'MASONRY': 'brick', 'BRICK': 'brick', 'CONCRETE': 'concrete', 'CAST STONE': 'limestone', 'TERRA COTTA': 'terracotta',
+            'STUCCO/EIFS': 'stucco', 'GLASS': 'glass', 'METAL': 'glass'}.get(first, '')
+
+
+# OpenStreetMap building:material and colour names
+OSM_MATERIALS = {'brick': 'brick', 'glass': 'glass', 'mirrored_glass': 'glass', 'metal': 'glass', 'steel': 'glass', 'aluminium': 'glass',
+                 'concrete': 'concrete', 'stone': 'limestone', 'limestone': 'limestone', 'marble': 'limestone', 'sandstone': 'limestone',
+                 'granite': 'granite', 'plaster': 'stucco', 'stucco': 'stucco', 'cast_iron': 'cast_iron', 'masonry': 'brick'}
+OSM_COLOURS = {'black': '#3b3836', 'white': '#dcd9d0', 'beige': '#c9b99b', 'lightgray': '#b5b2ab', 'lightgrey': '#b5b2ab',
+               'gray': '#8f8c86', 'grey': '#8f8c86', 'darkgray': '#5f5d5a', 'darkgrey': '#5f5d5a', 'silver': '#a9aaa8',
+               'brown': '#6e4a38', 'red': '#8e3e2f', 'darkred': '#6b2b23', 'maroon': '#5e2a24', 'tan': '#b49a76', 'yellow': '#cdb878',
+               'orange': '#b0623e', 'cream': '#ddd2b6', 'ivory': '#e0dacb', 'blue': '#5d6f80', 'green': '#5f6e5a', 'pink': '#c49a8f',
+               'sandybrown': '#b98b62', 'wheat': '#d6c6a0', 'khaki': '#bfb38a', 'gold': '#b8975a', 'navy': '#2e3746', 'teal': '#4b6b6b'}
+
+# NYCHA's towers in Manhattan are red-brown to orange-brown brick, one brick to a development (lot)
+NYCHA = ['#905b49', '#855646', '#98614c', '#7a5245', '#9d6b54', '#a27259', '#8a5f4e']
+
+
+def osm_colour(value):
+    """A facade colour from OSM: names to the shades they mean on a building; hex mostly as given
+    (often sampled from photos), but no screen colour (#ff0000, #ffffff) a wall is painted."""
+    v = (value or '').split(';')[0].strip().lower()
+    if v in OSM_COLOURS:
+        return OSM_COLOURS[v]
+    if not re.fullmatch(r'#[0-9a-f]{6}', v):
+        return ''
+    h, s, l = colorsys.rgb_to_hsv(*(int(v[i:i + 2], 16) / 255 for i in (1, 3, 5)))
+    if 40 / 360 < h < 70 / 360:                       # photographed beige turns olive in shade: toward brick's 36 degrees
+        h = (36 + (h * 360 - 36) * 0.4) / 360
+    rgb = colorsys.hsv_to_rgb(h, min(s, (s + 0.45) / 2), min(l, 0.88))   # muted past most brick; white to a painted white
+    return '#%02x%02x%02x' % tuple(round(c * 255) for c in rgb)
 
 
 CONIFER = re.compile(r'^(Pinus|Picea|Abies|Tsuga|Thuja|Juniperus|Cedrus|Pseudotsuga|Chamaecyparis|Cryptomeria|'
@@ -216,14 +274,13 @@ def statue_record(kind, dims, materials):
             round(min(pd, 30), 2), STATUE_MATERIALS.index(fig), STATUE_MATERIALS.index(ped)]
 
 
-def overpass(work):
-    path = os.path.join(work, 'osm-statues.json')
+def overpass(work, name, query):
+    """query: Overpass QL with {bbox} for the area's bounds."""
+    path = os.path.join(work, f'osm-{name}.json')
     if os.path.exists(path):
         return json.load(open(path))['elements']
     lngs, lats = zip(*AREA)
-    bbox = f'{min(lats)},{min(lngs)},{max(lats)},{max(lngs)}'
-    q = (f'[out:json][timeout:120];(nwr["historic"="memorial"]["memorial"~"^(statue|bust|obelisk)$"]({bbox});'
-         f'nwr["tourism"="artwork"]["artwork_type"~"^(statue|bust)$"]({bbox});nwr["man_made"="obelisk"]({bbox}););out center tags;')
+    q = query.replace('{bbox}', f'{min(lats)},{min(lngs)},{max(lats)},{max(lngs)}')
     for endpoint in ('https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'):
         try:
             data = json.loads(curl('-G', endpoint, '--data-urlencode', f'data={q}'))
@@ -232,6 +289,36 @@ def overpass(work):
         except (subprocess.CalledProcessError, ValueError):
             continue
     raise SystemExit('Overpass unavailable')
+
+
+def osm_facades(footprints, elements):
+    """{footprint index: (material, colour, roof colour)} from OSM buildings and building parts, matched by
+    BIN or by the middle of their bounds. Of several parts on one footprint, the material and colour
+    covering the most wall win (about width x height), and the roof colour covering the most roof."""
+    shapes = shapely.make_valid(np.array([shapely.geometry.shape(f['the_geom']) if f.get('the_geom') else shapely.Point()
+                                          for f in footprints]))
+    by_bin = {str(f.get('bin', '')).split('.')[0]: i for i, f in enumerate(footprints)}
+    els = [e for e in elements if e.get('bounds')]
+    mid = shapely.points([((e['bounds']['minlon'] + e['bounds']['maxlon']) / 2, (e['bounds']['minlat'] + e['bounds']['maxlat']) / 2)
+                          for e in els])
+    where = dict(zip(*shapely.STRtree(shapes).query(mid, predicate='within')))
+    votes = {}
+    for j, e in enumerate(els):
+        t, b = e.get('tags', {}), e['bounds']
+        bn = t.get('nycdoitt:bin', '')
+        i = by_bin.get(bn) if bn.isdigit() and int(bn) % 1000000 else None       # x000000 means no BIN
+        i = where.get(j) if i is None else i
+        if i is None:
+            continue
+        num = lambda k: float((re.match(r'\d+(?:\.\d+)?', t.get(k, '')) or [0])[0])
+        area = (b['maxlon'] - b['minlon']) * KX * (b['maxlat'] - b['minlat']) * KY
+        wall = math.sqrt(area) * max(num('height') - num('min_height'), 3)
+        for k, v, wt in ((0, OSM_MATERIALS.get(t.get('building:material', '').lower(), ''), wall),
+                         (1, osm_colour(t.get('building:colour')), wall), (2, osm_colour(t.get('roof:colour')), area)):
+            if v:
+                tally = votes.setdefault(i, ({}, {}, {}))[k]
+                tally[v] = tally.get(v, 0) + wt
+    return {i: tuple(max(d, key=d.get) if d else '' for d in v) for i, v in votes.items()}
 
 
 # ------------------------------------------------------- DoITT 3D building model
@@ -508,23 +595,36 @@ def main():
     print('NYC Open Data')
     footprints = soda(work, '5zhs-2jue', 'the_geom,height_roof,construction_year,bin,doitt_id,mappluto_bbl',
                       f"intersects(the_geom,'{poly}') AND height_roof > 0")
-    lpc_rows = soda(work, 'gpmc-yuvp', 'bin,bbl,mat_prim', f"intersects(the_geom,'{poly}')")
-    pluto_rows = soda(work, '64uk-42ks', 'bbl,numfloors,bldgclass,yearbuilt',
+    lpc_rows = soda(work, 'gpmc-yuvp', 'bin,bbl,date_low,mat_prim,mat_sec', f"intersects(the_geom,'{poly}')")
+    pluto_rows = soda(work, '64uk-42ks', 'bbl,numfloors,bldgclass,yearbuilt,ownername',
                       f'latitude between {s} and {n} and longitude between {w} and {e}')
+    fisp_rows = soda(work, 'xubg-57si', 'bin,filing_date,exterior_wall_material_s_,exterior_wall_type_s_,'
+                     'exterior_wall_type_other_description', 'bin IS NOT NULL')
     tree_rows = soda(work, 'hn5i-inap', 'location,dbh,genusspecies', f"intersects(location,'{poly}') AND tpstructure='Full'")
     monuments = soda(work, '6rrm-vxj9', 'name,descrip,dimen,materials,categories,shape', f"intersects(shape,'{poly}') AND extant='Y'")
     # streets, step streets and alleys; not highways, ramps, paths or tunnels
     streets = [r['the_geom'] for r in soda(work, 'inkn-q76z', 'the_geom', f"intersects(the_geom,'{poly}') AND rw_type in (1,7,10)")
                if r.get('the_geom')]
-    osm_statues = overpass(work)
+    osm_statues = overpass(work, 'statues', '[out:json][timeout:120];(nwr["historic"="memorial"]["memorial"~"^(statue|bust|obelisk)$"]({bbox});'
+                           'nwr["tourism"="artwork"]["artwork_type"~"^(statue|bust)$"]({bbox});nwr["man_made"="obelisk"]({bbox}););out center tags;')
+    osm_buildings = overpass(work, 'buildings', '[out:json][timeout:180];(' + ''.join(
+        f'wr["{k}"]["{t}"]({{bbox}});' for k in ('building', 'building:part') for t in ('building:colour', 'building:material', 'roof:colour'))
+        + ');out tags bb;')
 
     lpc_bin, lpc_lot = {}, {}
     for r in lpc_rows:
-        m = material(r.get('mat_prim'))
-        if m:
+        m = material(r.get('mat_prim'), r.get('mat_sec'))
+        if m[0]:
+            m += (int(float(r.get('date_low') or 0)),)
             lpc_bin.setdefault(str(r.get('bin', '')).split('.')[0], m)
             lpc_lot.setdefault(lot(r.get('bbl')), m)
     pluto = {lot(r['bbl']): r for r in pluto_rows}
+    fisp = {}
+    for r in sorted(fisp_rows, key=lambda r: r.get('filing_date') or ''):          # the latest filing that says
+        m = fisp_material(r)
+        if m:
+            fisp[str(r['bin']).split('.')[0]] = m
+    osm = osm_facades(footprints, osm_buildings)
 
     print('DoITT 3D building model')
     to_ft = Transformer.from_crs(4326, 2263, always_xy=True)
@@ -561,8 +661,8 @@ def main():
         return [p for p, q in zip(ring_ll, m) if q in keep]
 
     used_model = tiered = 0
-    blds = []
-    for f in footprints:
+    blds, found = [], {}
+    for fi, f in enumerate(footprints):
         g = f.get('the_geom')
         h = float(f.get('height_roof') or 0) * 0.3048
         if not g or h <= 0:
@@ -599,15 +699,29 @@ def main():
             continue
         if len(levels) > 1 and min(lv[0] for lv in levels) >= 0:
             levels = courtyards(levels)
-        mat = lpc_bin.get(bin_) or lpc_lot.get(k, '')
+        # what the walls are made of and their colour, from the most to the least specific source
+        # A landmark's record can carry the BIN or lot of a newer tower built onto it (Henry Miller's Theatre
+        # and One Bryant Park): by BIN unless the building is decades newer, by lot only when the years agree
+        by_bin, by_lot = lpc_bin.get(bin_), lpc_lot.get(k)
+        lmat, lcol = (by_bin if by_bin and (not by_bin[2] or year - by_bin[2] <= 30) else
+                      by_lot if by_lot and abs(by_lot[2] - year) <= 15 else ('', ''))[:2]
+        omat, ocol, oroof = osm.get(fi, ('', '', ''))
+        nycha = (pl.get('ownername') or '').startswith('NYC HOUSING AUTH')
+        mat = lmat or omat or fisp.get(bin_) or ('brick' if nycha else '')
+        col = lcol or ocol or (NYCHA[k % len(NYCHA)] if nycha and mat == 'brick' else '')
+        for key, on in (('LPC material', lmat), ('LPC colour', lcol), ('OSM material', omat), ('OSM colour', ocol),
+                         ('OSM roof colour', oroof), ('FISP material', fisp.get(bin_)), ('NYCHA', nycha),
+                         ('any material', mat), ('any colour', col)):
+            found[key] = found.get(key, 0) + bool(on)
         blds.append([[mat, round(float(pl.get('numfloors') or 0)), pl.get('bldgclass') or '', year],
-                     levels, int(bin_) if bin_.isdigit() else 0])
+                     levels, int(bin_) if bin_.isdigit() else 0, [col or 0, oroof] if oroof else [col] if col else []])
+    print('  facades: ' + ', '.join(f'{k} {v}' for k, v in found.items()) + f' of {len(blds)} buildings')
 
     print('Party walls and street fronts')
-    for (rec, levels, bin_), codes in zip(blds, walls([b[1] for b in blds], streets)):
+    for (rec, levels, bin_, paint), codes in zip(blds, walls([b[1] for b in blds], streets)):
         tx, ty = tile_of(*levels[0][1][0])
         tiles.setdefault((tx, ty), {'b': [], 't': []})['b'].append(
-            rec + [[[lh, quantise(tx, ty, r)] + ([c] if c.strip('0') else []) for (lh, r), c in zip(levels, codes)], bin_])
+            rec + [[[lh, quantise(tx, ty, r)] + ([c] if c.strip('0') else []) for (lh, r), c in zip(levels, codes)], bin_] + paint)
 
     for r in tree_rows:
         lng, lat = r['location']['coordinates']

@@ -13,7 +13,7 @@
    fingers together to put it down (or open them wide and it slips out),
    and it settles back home.
 
-   Shared by index.html (the "Hold cup" toggle) and hold.html.
+   Shared by index.html (picking a cup up off the city), board.html (the "Hold cup" toggle) and hold.html.
    ══════════════════════════════════════════════════════════════════ */
 import * as THREE from 'three';
 

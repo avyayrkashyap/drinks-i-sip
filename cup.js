@@ -6,16 +6,17 @@
    inside, then in to the axis to cap the floor. Radius must stay above
    zero, which is why floors end at 0.001 rather than 0.
 
-   Shared by index.html and vessels.html.
+   Shared by index.html, board.html, vessels.html and hold.html.
    ══════════════════════════════════════════════════════════════════ */
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 /* ── profiles ─────────────────────────────────────────────────────── */
 
 /* Hollow open vessel from any outer-radius curve r(t): t = 0 at the
    floor, 1 at the rim. Covers most drinkware on its own. */
 export function hollow({ h, wall, r, rim = 0, steps = 22 }){
-  const p = [];
+  const p = [new THREE.Vector2(0.001, 0)];          // the underside, so a tilted cup isn't open below
   for(let i = 0; i <= steps; i++){                 // outside, floor → rim
     const t = i / steps;
     p.push(new THREE.Vector2(r(t), t * h));
@@ -23,6 +24,11 @@ export function hollow({ h, wall, r, rim = 0, steps = 22 }){
   if(rim){                                          // rolled lip
     p.push(new THREE.Vector2(r(1) + rim, h + rim * 0.6));
     p.push(new THREE.Vector2(r(1) - wall, h - rim * 0.3));
+  } else {                                          // a rounded lip: it's what catches the light
+    for(const a of [.25, .5, .75]){
+      p.push(new THREE.Vector2(r(1) - wall / 2 + wall / 2 * Math.cos(a * Math.PI),
+                               h + wall / 2 * Math.sin(a * Math.PI)));
+    }
   }
   for(let i = steps; i >= 1; i--){                  // inside, rim → floor
     const t = i / steps;
@@ -34,22 +40,21 @@ export function hollow({ h, wall, r, rim = 0, steps = 22 }){
 
 const lerp = (a, b) => t => a + (b - a) * t;
 
+/* a thick glass floor, domed up in the middle like a real one */
+const thickFloor = (p, y) => { p[p.length - 1] = new THREE.Vector2(0.001, y); return p; };
+
 export const VESSELS = {
   'Paper cup': {
-    note: 'straight taper, rolled rim', h: 1.24, fill: .86, label: 'wrap',
+    note: 'straight taper, rolled rim', h: 1.24, fill: .86, label: 'wrap', paper: true,
     profile: hollow({ h:1.24, wall:.028, rim:.035, r: lerp(.42, .60) })
   },
   'Tumbler': {
     note: 'constant radius, thick glass floor', h: 1.15, fill: .80, glass: true, label: 'patch',
-    profile: (() => {
-      const p = hollow({ h:1.15, wall:.05, r: () => .52 });
-      p[p.length - 1] = new THREE.Vector2(0.001, 0.13);
-      return p;
-    })()
+    profile: thickFloor(hollow({ h:1.15, wall:.05, r: () => .52 }), 0.13)
   },
   'Bell glass': {
     note: 'r(t) is a curve — the classic chocolat chaud', h: 1.2, fill: .72, glass: true, label: 'patch',
-    profile: hollow({ h:1.2, wall:.035, r: t => .30 + .34 * Math.sin(t * 2.1) })
+    profile: thickFloor(hollow({ h:1.2, wall:.035, r: t => .30 + .34 * Math.sin(t * 2.1) }), 0.1)
   },
   'Mug': {
     note: 'a lathe plus a torus', h: 1.05, fill: .82, handle: true, label: 'wrap',
@@ -63,6 +68,7 @@ export const VESSELS = {
       new THREE.Vector2(0.05, 0.30),  new THREE.Vector2(0.05, 0.58),
       new THREE.Vector2(0.16, 0.68),  new THREE.Vector2(0.34, 0.86),
       new THREE.Vector2(0.42, 1.12),  new THREE.Vector2(0.43, 1.50),
+      new THREE.Vector2(0.426, 1.511), new THREE.Vector2(0.415, 1.515), new THREE.Vector2(0.404, 1.511),
       new THREE.Vector2(0.40, 1.50),  new THREE.Vector2(0.39, 1.14),
       new THREE.Vector2(0.31, 0.90),  new THREE.Vector2(0.14, 0.72),
       new THREE.Vector2(0.03, 0.62),  new THREE.Vector2(0.001, 0.60)
@@ -180,38 +186,123 @@ vec3 cocoaAt(float t){
 }
 `;
 
-export function makeLiquid(){
-  const m = new THREE.MeshStandardMaterial({ roughness:.34, metalness:.05 });
+/* ── the surface, moving ──────────────────────────────────────────────
+   The liquid is one lathe: up the inside of the cup from the floor, then
+   in across the top in rings. The vertex shader lifts every vertex by
+   the surface's height over its (x, z) — a tilt (set each frame by
+   sloshCup), a faint ripple, and a meniscus where it meets the wall —
+   fading to nothing a band's depth (uSpan) below the fill line, so the
+   sides stretch rather than tear. Anything moved up or down a curved
+   wall takes the wall's radius there, from a table (uRad) sampled over
+   that band: that's what keeps a tilted surface inside a bell or a
+   goblet.
+   ─────────────────────────────────────────────────────────────────── */
+const LIQUID_VERT = `
+uniform float uFill, uDepthH, uSpan, uR, uTime, uWave, uMen;
+uniform float uRad[17];
+uniform vec2  uTilt;
+varying float vSurfT;
 
-  m.userData.uOklch = { value: new THREE.Vector3(
-    DEFAULT_LIQUID.l, DEFAULT_LIQUID.c, DEFAULT_LIQUID.h) };
-  m.userData.uDepth = { value: 0.32 };
-  m.userData.uHalfH = { value: 0.5 };
+float cavityR(float y){
+  float f = clamp((y - uFill + uSpan) / (2.0 * uSpan), 0.0, 1.0) * 16.0;
+  int i = int(min(floor(f), 15.0));
+  return mix(uRad[i], uRad[i + 1], f - float(i));
+}
+`;
+
+const LIQUID_NORMAL = `
+  vec2  lq = position.xz;
+  float lr = max(length(lq), 1e-4);
+  float lw = clamp((position.y - uFill + uSpan) / uSpan, 0.0, 1.0);   // 1 at the top, 0 a band below
+  vec2  k1 = vec2(21.0, 8.0), k2 = vec2(-9.0, 17.0);
+  float p1 = dot(lq, k1) - uTime * 2.3, p2 = dot(lq, k2) - uTime * 1.9;
+  float men = uMen * exp((lr - uR) / 0.025);
+  float lift = (dot(uTilt, lq) + uWave * (sin(p1) + sin(p2)) + men) * lw;
+  if(normal.y > 0.5){                       // the top: face the way the surface now does
+    vec2 g = uTilt + uWave * (cos(p1) * k1 + cos(p2) * k2) + men / 0.025 * lq / lr;
+    objectNormal = normalize(vec3(-g.x, 1.0, -g.y));
+  }
+`;
+
+const LIQUID_MOVE = `
+  vSurfT = clamp((position.y - uFill + uDepthH) / max(uDepthH, 1e-4), 0.0, 1.0);
+  transformed.xz *= cavityR(position.y + lift) / max(cavityR(position.y), 1e-4);
+  transformed.y += lift;
+`;
+
+/* The room should show in a glossy surface, not wash it out: the lights
+   already light these, so keep the room's reflections and drop most of
+   its fill. Without this the cocoa went pink-grey and the glaze chalky. */
+const ROOM_FILL = '#include <lights_fragment_maps>\n  iblIrradiance *= 0.15;';
+const reflectOnly = s => { s.fragmentShader = s.fragmentShader.replace('#include <lights_fragment_maps>', ROOM_FILL); };
+
+/* wet: a milky body under a clear, glossy skin (clearcoat), which is
+   what reads as liquid rather than paint. The map's tiny cups skip it. */
+export function makeLiquid(wet = false){
+  const m = wet
+    ? new THREE.MeshPhysicalMaterial({ roughness:.5, specularIntensity:.4, clearcoat:1, clearcoatRoughness:.03,
+                                     envMapIntensity:.5 })
+    : new THREE.MeshStandardMaterial({ roughness:.34, metalness:.05 });
+
+  const u = m.userData;
+  u.uOklch  = { value: new THREE.Vector3(DEFAULT_LIQUID.l, DEFAULT_LIQUID.c, DEFAULT_LIQUID.h) };
+  u.uDepth  = { value: 0.32 };
+  u.uFill   = { value: 1 };   u.uDepthH = { value: .5 };
+  u.uSpan   = { value: .1 };  u.uR      = { value: .5 };  u.uRad = { value: new Array(17).fill(.5) };
+  u.uTilt   = { value: new THREE.Vector2() };
+  u.uTime   = { value: 0 };   u.uWave = { value: 0 };   u.uMen    = { value: 0 };
 
   m.onBeforeCompile = shader => {
-    shader.uniforms.uOklch = m.userData.uOklch;
-    shader.uniforms.uDepth = m.userData.uDepth;
-    shader.uniforms.uHalfH = m.userData.uHalfH;
-
-    shader.vertexShader =
-      'varying float vSurfT;\nuniform float uHalfH;\n' +
-      shader.vertexShader.replace('#include <begin_vertex>',
-        '#include <begin_vertex>\n  vSurfT = clamp((position.y + uHalfH) / max(2.0 * uHalfH, 1e-4), 0.0, 1.0);');
-
+    Object.assign(shader.uniforms, u);
+    shader.vertexShader = LIQUID_VERT + shader.vertexShader
+      .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\n' + LIQUID_NORMAL)
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\n' + LIQUID_MOVE);
     shader.fragmentShader =
       OKLCH_GLSL + shader.fragmentShader.replace('#include <color_fragment>',
         '#include <color_fragment>\n  diffuseColor.rgb = cocoaAt(vSurfT);');
+    reflectOnly(shader);
   };
   return m;
 }
 
+/* Glass is a thin wall you see through twice, so thickness is about the
+   wall, not the cup — at 0.4 it smeared whatever was behind (the label,
+   the drink) into a grey ghost. The faint green is soda-lime glass.
+   Ceramic is the white finish on anything that isn't the paper cup: a
+   glaze over it, rather than the paper's matte, is what stops a white
+   bell glass or mug reading as plastic. Paper and sugar are matte, so
+   the room stays out of them and they look as before. */
+const ceramic = new THREE.MeshPhysicalMaterial({ color:0xefede8, roughness:.55, clearcoat:1, clearcoatRoughness:.06,
+                                                 side:THREE.DoubleSide });
+ceramic.onBeforeCompile = reflectOnly;
+
 export const MATERIALS = {
-  paper:  new THREE.MeshStandardMaterial({ color:0xf2f2f2, roughness:.92, side:THREE.DoubleSide }),
-  glass:  new THREE.MeshPhysicalMaterial({ color:0xffffff, roughness:.08, transmission:.92,
-                                           thickness:.4, ior:1.45, transparent:true, side:THREE.DoubleSide }),
-  cocoa:  makeLiquid(),
-  mallow: new THREE.MeshStandardMaterial({ color:0xfbf7f2, roughness:.95 })
+  paper:   new THREE.MeshStandardMaterial({ color:0xf2f2f2, roughness:.92, side:THREE.DoubleSide }),
+  ceramic,
+  glass:   new THREE.MeshPhysicalMaterial({ color:0xffffff, roughness:.02, transmission:1, thickness:.05, ior:1.5,
+                                            attenuationColor:0xdcefe6, attenuationDistance:.8,
+                                            envMapIntensity:.6, transparent:true, side:THREE.DoubleSide }),
+  cocoa:   makeLiquid(true),
+  mallow:  new THREE.MeshStandardMaterial({ color:0xfbf7f2, roughness:.95 })
 };
+
+/* The room the glass reflects. With nothing around it, glass has only
+   the two lights to show and reads as grey plastic. Built once, from
+   three's own studio room, so nothing is downloaded. Given to the
+   glossy materials only, not as scene.environment, which would light
+   everything and override each material's envMapIntensity. The glass's
+   extra render pass (what it refracts) runs at half size: it looks the
+   same (mean pixel difference 0.14/255) at half the GPU time, which
+   matters most on a phone sharing the GPU with hand tracking. */
+export function studio(renderer){
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const room = new RoomEnvironment();
+  const env = pmrem.fromScene(room, .04).texture;
+  for(const m of [MATERIALS.glass, MATERIALS.ceramic, MATERIALS.cocoa]) m.envMap = env;
+  room.dispose();
+  pmrem.dispose();
+  renderer.transmissionResolutionScale = .5;
+}
 
 /* live — no rebuild, no recompile. Pass a material to colour one cup
    on its own; omit it and you set the shared one. */
@@ -310,19 +401,22 @@ export const labelModeFor = (v, cfg, aspect) =>
   (cfg && cfg.label && cfg.label !== 'auto') ? cfg.label : autoLabel(v, aspect);
 
 /* ── the whole object ─────────────────────────────────────────────── */
-/* Keep the first and last point — the last one seals the floor. */
+/* Keep the first and last point — the first closes the underside, the
+   last seals the floor — and count from the outline's real start. */
 function decimate(pts, step){
   if(step <= 1) return pts;
-  const out = [];
-  for(let i = 0; i < pts.length; i += step) out.push(pts[i]);
+  const out = [pts[0]];
+  for(let i = 1; i < pts.length; i += step) out.push(pts[i]);
   if(out[out.length - 1] !== pts[pts.length - 1]) out.push(pts[pts.length - 1]);
   return out;
 }
 
-/* A cup 30px tall on a map does not need 6,016 triangles. */
+/* A cup 30px tall on a map does not need 6,016 triangles. `rings` are
+   the liquid's top, as fractions of its radius: dense at the wall for
+   the meniscus. The map's liquid is a flat disc. */
 const LOD = {
-  full: { seg: 64, step: 1, extras: true },
-  map:  { seg: 16, step: 3, extras: false }
+  full: { seg: 64, step: 1, extras: true,  rings: [.985, .96, .92, .85, .72, .55, .35, .15] },
+  map:  { seg: 16, step: 3, extras: false, rings: [] }
 };
 
 export function buildCup(cfg = {}){
@@ -333,33 +427,142 @@ export function buildCup(cfg = {}){
 
   const shell = !q.extras
     ? tintedShell(cfg.tint || '#f2f2f2')
-    : (finishFor(v, c) === 'glass' ? MATERIALS.glass : MATERIALS.paper);
+    : finishFor(v, c) === 'glass' ? MATERIALS.glass
+    : v.paper ? MATERIALS.paper : MATERIALS.ceramic;
 
-  const body = new THREE.Mesh(
-    new THREE.LatheGeometry(decimate(v.profile, q.step), q.seg), shell);
+  const profile = decimate(v.profile, q.step);
+  const body = new THREE.Mesh(new THREE.LatheGeometry(profile, q.seg), shell);
   group.add(body);
 
   if(v.handle) addHandle(group, v, shell, q);
 
   const fillY = v.h * v.fill;
   const inner = innerRadiusAt(v.profile, fillY);
-  const depth = Math.min(fillY * .55, .55);
   const cocoa = cfg.liquidMaterial || MATERIALS.cocoa;
-  const liquid = new THREE.Mesh(
-    new THREE.CylinderGeometry(inner, Math.max(innerRadiusAt(v.profile, fillY - depth), .04),
-                               depth, q.extras ? 48 : 16),
-    cocoa
-  );
-  liquid.position.y = fillY - depth / 2;
-  cocoa.userData.uHalfH.value = depth / 2;
-  group.add(liquid);
+  const { liquid, maxSlope } = addLiquid(group, profile, v.h, fillY, cocoa, q);
 
   if(q.extras && cfg.labelTexture) addLabel(group, v, cfg.labelTexture, cfg.facing ?? 0, c);
 
   const mallows = q.extras ? addMallows(group, c, fillY, inner) : [];
 
   group.userData = { vessel:v, cfg:c, body, liquid, mallows, fillY, inner };
+
+  /* a new cup arrives with its drink still moving */
+  if(q.extras) group.userData.slosh = {
+    n: new THREE.Vector3(0, 1, 0), v: new THREE.Vector3(.9, 0, .4),
+    vel: new THREE.Vector3(), p: null, q: new THREE.Quaternion(), t: 0, maxSlope, mat: cocoa
+  };
   return group;
+}
+
+/* Where the inside wall is at height y, on a cavity listed floor → rim.
+   The LAST crossing going up is the wall; earlier ones can be the domed
+   floor of a thick-bottomed glass. */
+function wallAt(cavity, y){
+  let r = cavity[0].x;
+  for(let i = 1; i < cavity.length; i++){
+    const a = cavity[i - 1], b = cavity[i];
+    if((a.y - y) * (b.y - y) <= 0 && a.y !== b.y) r = a.x + (b.x - a.x) * ((y - a.y) / (b.y - a.y));
+  }
+  return r;
+}
+
+const INSET = .006;   // off the glass, so the two never z-fight
+
+function addLiquid(group, profile, h, fillY, mat, q){
+  /* the inside of the outline is everything after the top of the rim */
+  let top = 0;
+  profile.forEach((p, i) => { if(p.y >= profile[top].y) top = i; });
+  const cavity = profile.slice(top).reverse()
+    .map(p => new THREE.Vector2(Math.max(p.x - INSET, .001), p.y + INSET));
+
+  const R = wallAt(cavity, fillY);
+  const pts = cavity.filter(p => p.y < fillY);
+  pts.push(new THREE.Vector2(R, fillY));
+  for(const f of q.rings) pts.push(new THREE.Vector2(R * f, fillY));
+  pts.push(new THREE.Vector2(.001, fillY));
+
+  const liquid = new THREE.Mesh(new THREE.LatheGeometry(pts, q.extras ? 48 : q.seg), mat);
+  group.add(liquid);
+
+  /* how far the edge may rise or fall: short of the rim, above the floor */
+  const base = Math.min(...pts.map(p => p.y));
+  const rise = Math.max(Math.min(h - fillY - .05, (fillY - base) * .8), .01);
+  const span = rise + .02;
+  const u = mat.userData;
+  u.uFill.value = fillY;
+  u.uR.value = R;
+  u.uDepthH.value = Math.min(fillY * .55, .55);
+  u.uSpan.value = span;
+  u.uRad.value = Array.from({ length: 17 }, (_, k) => wallAt(cavity, fillY + (k / 8 - 1) * span));
+  u.uMen.value = q.extras ? .006 : 0;
+  return { liquid, maxSlope: Math.min(rise / R, .7) };
+}
+
+/* ── sloshing ─────────────────────────────────────────────────────────
+   The surface's normal is a damped spring in world space, pulled toward
+   "up" leaned by however the cup is accelerating (as in a car braking).
+   Part of each turn of the cup drags the drink round with it before the
+   spring brings it back. Pass the camera and its motion counts too, so
+   orbiting the board reads as moving the cup. Then the normal goes into
+   the cup's own frame as a slope, capped so the edge can't reach the rim.
+   Call once a frame with seconds since the last. Reduced motion: no
+   ripple, and the spring settles without wobbling.
+   ─────────────────────────────────────────────────────────────────── */
+const G = 98;               // gravity, in scene units (a cup is ~1.2 tall, ~12 cm)
+const STIFF = 140;          // ~1.9 sloshes a second
+const CARRY = .5;           // how much of a turn the drink follows at first
+const ORBIT = .2;           // how much the camera's own motion counts
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const DAMP = calm ? 24 : 2.4;
+const WAVE = calm ? 0 : .0005;
+
+const _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _s = new THREE.Vector3();
+const _a = new THREE.Vector3(), _t = new THREE.Vector3(), _dq = new THREE.Quaternion();
+const _none = new THREE.Quaternion();
+
+export function sloshCup(group, dt, camera){
+  const s = group && group.userData.slosh;
+  if(!s || !(dt > 0)) return;
+  dt = Math.min(dt, .05);
+
+  group.updateWorldMatrix(true, false);
+  group.matrixWorld.decompose(_p, _q, _s);
+  if(camera) _p.addScaledVector(camera.position, -ORBIT);
+
+  _a.set(0, 0, 0);
+  if(s.p){
+    /* velocity smoothed over ~60ms, since hand tracking arrives in steps */
+    const k = 1 - Math.exp(-dt / .06);
+    _a.copy(s.vel);
+    s.vel.lerp(_t.subVectors(_p, s.p).divideScalar(dt), k);
+    _a.subVectors(s.vel, _a).divideScalar(dt);
+    _a.y = 0;
+    if(_a.length() > G * .8) _a.setLength(G * .8);
+
+    _dq.copy(s.q).invert().premultiply(_q);          // this frame's turn
+    s.n.applyQuaternion(_dq.slerp(_none, 1 - CARRY));
+  }
+  s.p = (s.p || new THREE.Vector3()).copy(_p);
+  s.q.copy(_q);
+
+  _t.set(0, G, 0).add(_a).normalize();               // where the surface wants to face
+  s.v.addScaledVector(_t.sub(s.n), STIFF * dt).multiplyScalar(Math.exp(-DAMP * dt));
+  s.n.addScaledVector(s.v, dt).normalize();
+
+  /* into the cup's frame, as a slope */
+  _t.copy(s.n).applyQuaternion(_q.invert());
+  const u = s.mat.userData, tilt = u.uTilt.value;
+  tilt.set(-_t.x, -_t.z).divideScalar(Math.max(_t.y, .05));
+  if(tilt.length() > s.maxSlope) tilt.setLength(s.maxSlope);
+
+  s.t += dt;
+  u.uTime.value = s.t;
+  u.uWave.value = WAVE;
+
+  for(const m of group.userData.mallows){             // they ride the surface
+    m.position.y = m.userData.y0 + tilt.x * m.position.x + tilt.y * m.position.z;
+  }
 }
 
 /* ── labels ───────────────────────────────────────────────────────────
@@ -495,6 +698,7 @@ function addMallows(group, c, fillY, inner){
     m.scale.setScalar(size);
     m.position.set(0, fillY + .012 * size, 0);
     m.rotation.x = (c.tilt ?? 0) * Math.PI / 180;
+    m.userData.y0 = m.position.y;
     group.add(m);
     return [m];
   }
@@ -511,6 +715,7 @@ function addMallows(group, c, fillY, inner){
     m.position.set(Math.cos(a) * d, fillY + .015 * size - rnd() * .02, Math.sin(a) * d);
     m.rotation.y = rnd() * Math.PI * 2;
     m.rotation.x = (rnd() - .5) * .35;
+    m.userData.y0 = m.position.y;
     group.add(m);
     out.push(m);
   }
