@@ -39,7 +39,7 @@ export function cityLayer({ origin, onStatus = () => {}, onFrame = null, focus =
   scene.add(new THREE.HemisphereLight(0xcfe0f2, 0x8a8378, 1.7));
   const sun = new THREE.DirectionalLight(0xfff1dc, 3.2);
   sun.castShadow = true;
-  sun.shadow.mapSize.setScalar(PHONE ? 2048 : 4096);
+  sun.shadow.mapSize.setScalar(PHONE ? 1024 : 4096);   // 4 MB rather than 16 on a phone; the drawn look hides the coarser edge
   const reach = NEAR + 500;
   Object.assign(sun.shadow.camera, { left:-reach, right:reach, top:reach, bottom:-reach, near:100, far:12000 });
   sun.shadow.bias = -0.0004;
@@ -111,6 +111,7 @@ export function cityLayer({ origin, onStatus = () => {}, onFrame = null, focus =
       }
     }
     pump();
+    dropLandmarks(cx, cy);
     placeLandmarks(cx, cy);
     aimSun(cx, cy);
     report();
@@ -134,6 +135,27 @@ export function cityLayer({ origin, onStatus = () => {}, onFrame = null, focus =
     if(!l.ink || !inkAt.z) return;
     const p = l.group.position;
     inkLod(l.ink, l.ink.userData.len, Math.max(0, Math.hypot(p.x - eye.x, p.y - eye.y, p.z - eye.z) - l.ink.geometry.boundingSphere.radius));
+  }
+
+  /* Landmarks well out of sight are let go (and built again if the view comes back), so travelling the
+     island doesn't pile up every landmark's geometry and textures. Disposing only frees GPU memory:
+     a shared material or texture another landmark still uses is uploaded again when it's next drawn. */
+  function dropLandmarks(cx, cy){
+    const vx = (cx - ox) / s, vy = (oy - cy) / s;
+    for(const l of marks){
+      if(!l.group || Math.hypot(l.x - vx, l.y - vy) < FAR + 2500) continue;
+      scene.remove(l.group);
+      l.group.traverse(o => {
+        o.geometry?.dispose();
+        for(const m of [o.material].flat()){
+          if(!m || m === inkMaterial || m === keptInk) continue;   // the ink programs every tile shares
+          for(const k of ['map', 'alphaMap', 'normalMap', 'roughnessMap', 'emissiveMap', 'bumpMap']) m[k]?.dispose();
+          m.dispose();
+        }
+      });
+      l.group = l.ink = null;
+      shadowsDirty = true;
+    }
   }
 
   /* Hand-built landmarks: built once they're within sight (one per update, so a big one never

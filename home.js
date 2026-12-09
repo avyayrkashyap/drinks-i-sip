@@ -17,7 +17,11 @@ import { holdCup } from './hold.js';
 import { loadLandmarks } from './landmarks/index.js';
 
 const $ = id => document.getElementById(id);
-const PHONE = matchMedia('(max-width:640px) and (orientation:portrait)');
+const PHONE = matchMedia('(max-width:640px) and (orientation:portrait)');   // the layout
+// the drawing budget: on a phone or tablet the cups draw at 1.5x with no antialiasing (the ink outlines
+// cover the jagged edges), and the line's canvas tops out at 2x, so the page stays inside what iOS allows
+const COARSE = matchMedia('(pointer: coarse)').matches, DPR = Math.min(devicePixelRatio, COARSE ? 1.5 : 2);
+const LINE_DPR = Math.min(devicePixelRatio, 2);
 const cfgOf = p => ({ ...DEFAULT_CUP, ...DEFAULT_LIQUID, ...(p.cup || {}) });
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const smooth = t => t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t);
@@ -235,9 +239,16 @@ map.on('render', drawThread);
 })();
 
 /* ── the cups' own canvas ─────────────────────────────────────────── */
-const cr = new THREE.WebGLRenderer({ canvas:$('cups'), antialias:true, alpha:true });
-cr.setPixelRatio(Math.min(devicePixelRatio, 2));
+const cr = new THREE.WebGLRenderer({ canvas:$('cups'), antialias:!COARSE, alpha:true });
+cr.setPixelRatio(DPR);
 studio(cr);
+/* If the browser takes this context back and returns it, three.js rebuilds its own state, but the
+   reflections studio() rendered are gone: render them again, and hand them back to every drink. */
+$('cups').addEventListener('webglcontextrestored', () => {
+  studio(cr);
+  for(const m of [...cups.map(c => c.mat), brewMat]) if(m) m.envMap = MATERIALS.cocoa.envMap;
+  wake();
+});
 const rowScene = new THREE.Scene(), holdScene = new THREE.Scene();
 for(const sc of [rowScene, holdScene]){
   sc.add(new THREE.HemisphereLight(0xffffff, 0xdedede, 2.5));
@@ -282,7 +293,7 @@ const comic = cup => cup.traverse(o => {
   cel(o.material);
 });
 
-const rtColor = new THREE.WebGLRenderTarget(1, 1, { samples:4 }), rtNormal = new THREE.WebGLRenderTarget(1, 1);
+const rtColor = new THREE.WebGLRenderTarget(1, 1, { samples:COARSE ? 0 : 4 }), rtNormal = new THREE.WebGLRenderTarget(1, 1);
 const normals = new THREE.MeshNormalMaterial({ side:THREE.DoubleSide });
 const INK = new THREE.ShaderMaterial({
   uniforms:{ tColor:{ value:rtColor.texture }, tNormal:{ value:rtNormal.texture }, uTexel:{ value:new THREE.Vector2(1, 1) }, uPx:{ value:1 } },
@@ -367,8 +378,8 @@ for(const c of cups){
 function fit(){
   const w = innerWidth, h = innerHeight;
   cr.setSize(w, h);
-  $('thread').width = w * devicePixelRatio;
-  $('thread').height = h * devicePixelRatio;
+  $('thread').width = w * LINE_DPR;
+  $('thread').height = h * LINE_DPR;
   rowCam.aspect = holdCam.aspect = w / h;
   rowCam.position.set(0, 0, h / (2 * Math.tan(FOV * Math.PI / 360) * UNIT));
   const px = cr.getDrawingBufferSize(new THREE.Vector2());
@@ -415,7 +426,7 @@ function layout(dt){
 /* ── the line from the middle cup down to its building ─────────────── */
 const tctx = $('thread').getContext('2d');
 function drawThread(){
-  const W = innerWidth, H = innerHeight, dpr = devicePixelRatio;
+  const W = innerWidth, H = innerHeight, dpr = LINE_DPR;
   tctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   tctx.clearRect(0, 0, W, H);
   const c = cups[Math.round(u)], a = smooth(tilt * 1.4 - .2);
@@ -788,7 +799,7 @@ brewScene.add(new THREE.HemisphereLight(0xffffff, 0xdedede, 2.5));
 const brewKey = new THREE.DirectionalLight(0xffffff, 1.4);
 brewKey.position.set(2.5, 4, 3);
 brewScene.add(brewKey);
-let brewCup = null, brewDrink = null;
+let brewCup = null, brewDrink = null, brewMat = null;
 const brewStream = new THREE.Mesh(new THREE.CylinderGeometry(.055, .05, 1, 14, 1, true),
   new THREE.MeshStandardMaterial({ color:0x6b3e28, roughness:.3, side:THREE.DoubleSide }));
 cel(brewStream.material);
@@ -807,7 +818,7 @@ document.fonts.load('100px Bangers').catch(() => {}).then(() => {
   }
   const label = new THREE.CanvasTexture(cv);
   label.colorSpace = THREE.SRGBColorSpace;
-  const mat = makeLiquid(true);
+  const mat = brewMat = makeLiquid(true);
   setLiquid(DEFAULT_LIQUID, mat);
   mat.envMap = MATERIALS.cocoa.envMap;
   brewCup = buildCup({ vessel:'Paper cup', labelTexture:label, liquidMaterial:mat, facing:0 });
@@ -950,7 +961,8 @@ function brewFrame(now){
 }
 requestAnimationFrame(brewFrame);
 
-addEventListener('resize', () => { fit(); aimBrew(); });
+let resizing = 0;
+addEventListener('resize', () => { clearTimeout(resizing); resizing = setTimeout(() => { fit(); aimBrew(); }, 150); });
 aimBrew();
 fillCard(cups[Math.round(u)]);
 fit();

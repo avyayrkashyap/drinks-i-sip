@@ -136,11 +136,16 @@ function outOfFocus(polys){
 
 /* view: MapLibre camera options; hash: keep the view in the URL; the rest goes to cityLayer
    (onStatus, onFrame, focus: e.g. MANHATTAN, to draw only that area in full). Returns the map. */
+// Phones and tablets get a smaller drawing budget: iOS ends a tab that holds too much graphics memory,
+// and a 3x screen at full resolution with 4x antialiasing is ~100 MB for the map's canvas alone.
+const COARSE = matchMedia('(pointer: coarse)').matches;
+
 export function cityMap(container, { view, hash = false, ...layer } = {}){
   const focus = layer.focus && focusPolygons(layer.focus);
   const map = new maplibregl.Map({
     container, ...view, hash,
-    maxPitch:80, canvasContextAttributes:{ antialias:true },
+    maxPitch:80, canvasContextAttributes:{ antialias:!COARSE },
+    pixelRatio:Math.min(devicePixelRatio, COARSE ? 2 : 3),
     attributionControl:{ compact:true, customAttribution:'NYC Open Data: DoITT 3D Building Model, LPC, PLUTO, NYC Parks Forestry and Monuments' },
     style:{
       version:8,
@@ -224,5 +229,8 @@ export function cityMap(container, { view, hash = false, ...layer } = {}){
   map.once('style.load', () => { for(const id in MATERIALS) map.addImage(id, MATERIALS[id](), { pixelRatio:2 }); });
   map.getCanvasContainer().appendChild(paper());          // under markers added later
   map.on('load', () => map.addLayer(cityLayer({ origin:[-73.965, 40.782], ...layer })));   // Central Park; the scene is measured from here
+  // If the browser takes the graphics context back (iOS does, under memory pressure or in the background),
+  // the city's GPU state is gone with it: start again rather than limp on with a broken map.
+  map.on('webglcontextrestored', () => location.reload());
   return map;
 }
