@@ -9,9 +9,8 @@
 
    At its foot, at the corner of Leonard and Church, sits Anish Kapoor's untitled sculpture (2023), known
    as the Bean: some 14.6 m long and 5.8 m tall of mirror-polished stainless steel, pressed under the
-   tower's corner as if squeezed out by its weight. Here it's a squashed ellipsoid whose colours are a
-   comic-book chrome: what it would reflect, by which way each part faces (sky up top, the street's dark
-   band round its middle with a hard white glint, the warm pavement underneath).
+   tower's corner as if squeezed out by its weight. Here it's a squashed ellipsoid and a true mirror: a
+   camera at its middle photographs the drawn city round it into a cube, which its surface reflects.
 
    Plan coordinates: metres on the downtown grid from the anchor (a along Leonard Street, b up Church
    Street); the group turns them to true east/north. */
@@ -32,7 +31,8 @@ export default {
     const rand = rng(56), j = s => (rand() * 2 - 1) * s;
 
     const base = [-20, 18, -15, 14];
-    k.add(walls(rect(-18.5, -13.5, 16.5, 12.5), 0, LOBBY, { bay:3, vz:LOBBY }), lobby);
+    // the lobby, cut back at the corner of Leonard and Church (north-east) where the Bean sits under the floors above
+    k.add(walls([[-18.5, -13.5], [16.5, -13.5], [16.5, 4.5], [5, 4.5], [5, 12.5], [-18.5, 12.5]], 0, LOBBY, { bay:3, vz:LOBBY }), lobby);
     let z = LOBBY;
     for(let f = 0; f < 55;){
       const top = f >= 40, n = top ? 1 : f < 30 ? 2 : 1;
@@ -53,32 +53,54 @@ export default {
   }
 };
 
-// Kapoor's bean, out on the pavement in front of the corner of the lobby.
+// Kapoor's bean, tucked under the tower's corner at Leonard and Church (OpenStreetMap places it there), long side along Leonard.
 function bean(){
   const geo = new THREE.SphereGeometry(1, 72, 44), p = geo.attributes.position;
   for(let i = 0; i < p.count; i++){
     let x = p.getX(i), y = p.getY(i), z = p.getZ(i);
-    y *= 1 - .14 * Math.exp(-x * x * 5) * (y > 0 ? 1 : 0);   // a kidney's waist on the side against the building
+    y *= 1 - .14 * Math.exp(-x * x * 5) * (y < 0 ? 1 : 0);   // a kidney's waist on the side against the building
     x *= 7.3; y *= 3.9; z *= 3.2;
     if(z > 1.9) z = 1.9 + (z - 1.9) * .28;                     // pressed flat on top
     p.setXYZ(i, x, y, z + 3.05);                               // its foot just into the pavement
   }
   geo.computeVertexNormals();
-  const n = geo.attributes.normal, col = [], c = new THREE.Color();
-  const sky = [new THREE.Color('#e6eef2'), new THREE.Color('#86aac6')], street = new THREE.Color('#3e444c');
-  const glint = new THREE.Color('#ffffff'), ground = [new THREE.Color('#a8957c'), new THREE.Color('#5b5045')];
-  for(let i = 0; i < n.count; i++){
-    const nz = n.getZ(i);
-    if(nz > .32) c.copy(sky[0]).lerp(sky[1], (nz - .32) / .68);   // the sky, deepening overhead
-    else if(nz > .2) c.copy(glint);                                // a hard white glint on the horizon
-    else if(nz > -.08) c.copy(street);                             // the street and the buildings across it
-    else c.copy(ground[0]).lerp(ground[1], Math.min(1, -nz));      // the pavement, darker underneath
+  /* The mirror. MapLibre draws the sky and the ground, not three.js, so while the camera takes its six
+     pictures a dome stands in for them: sky above the horizon, pavement below. The pictures are retaken
+     while the Bean is on screen, at most every 1.5 s and ten times in all, as the streets round it load. */
+  const cube = new THREE.CubeCamera(1, 260, new THREE.WebGLCubeRenderTarget(256));
+  const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ envMap:cube.renderTarget.texture, color:0xf2f4f5, toneMapped:false }));
+  const dome = new THREE.Mesh(sky(), new THREE.MeshBasicMaterial({ vertexColors:true, side:THREE.BackSide, alphaTest:0.01, toneMapped:false }));
+  dome.visible = false;
+  dome.userData.noShadow = true;
+  cube.position.z = dome.position.z = 3;
+  cube.rotation.z = GRID;                                      // undo the grid's turn: the cube's faces must face true north, east and up
+  const g = new THREE.Group().add(m, dome, cube);              // beside the Bean, not in it: hiding it would hide them too
+  let shots = 0, last = -1e9;
+  m.onBeforeRender = (renderer, scene) => {
+    const now = performance.now();
+    if(shots >= 10 || now - last < 1500) return;
+    shots++; last = now;
+    const gl = renderer.getContext(), range = gl.getParameter(gl.DEPTH_RANGE);
+    m.visible = false; dome.visible = true; gl.depthRange(0, 1);    // MapLibre narrows the depth range for its 3D layers
+    renderer.autoClear = true;                                         // the city never clears; each picture must
+    cube.update(renderer, scene);
+    renderer.autoClear = false;
+    gl.depthRange(range[0], range[1]); m.visible = true; dome.visible = false;
+  };
+  g.position.set(14, 10.8, 0);
+  return g;
+}
+// The stand-in sky and street, 250 m round: pale at the horizon deepening overhead, grey pavement below.
+function sky(){
+  const g = new THREE.SphereGeometry(250, 32, 16).rotateX(Math.PI / 2), p = g.attributes.position, col = [], c = new THREE.Color();
+  const [haze, blue, kerb, road] = ['#eef1ef', '#8fb2cc', '#a29d94', '#6c6964'].map(h => new THREE.Color(h));
+  for(let i = 0; i < p.count; i++){
+    const z = p.getZ(i) / 250;
+    z > 0 ? c.copy(haze).lerp(blue, Math.sqrt(z)) : c.copy(kerb).lerp(road, Math.sqrt(-z));
     col.push(c.r, c.g, c.b);
   }
-  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors:true, roughness:.3 }));
-  m.position.set(10.5, -18.2, 0);
-  return m;
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  return g;
 }
 
 // One storey: the white slab edge, then floor-to-ceiling glass in 1.5 m panes.
