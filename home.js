@@ -18,9 +18,9 @@ import { loadLandmarks } from './landmarks/index.js';
 
 const $ = id => document.getElementById(id);
 const PHONE = matchMedia('(max-width:640px) and (orientation:portrait)');   // the layout
-// the drawing budget: on a phone or tablet the cups draw at 1.5x with no antialiasing (the ink outlines
-// cover the jagged edges), and the line's canvas tops out at 2x, so the page stays inside what iOS allows
-const COARSE = matchMedia('(pointer: coarse)').matches, DPR = Math.min(devicePixelRatio, COARSE ? 1.5 : 2);
+// The cups and the line draw at no more than 2x, on a phone as on a desktop (a 3x screen at full
+// resolution costs more graphics memory than iOS lets a tab keep).
+const DPR = Math.min(devicePixelRatio, 2);
 const LINE_DPR = Math.min(devicePixelRatio, 2);
 const cfgOf = p => ({ ...DEFAULT_CUP, ...DEFAULT_LIQUID, ...(p.cup || {}) });
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -239,7 +239,7 @@ map.on('render', drawThread);
 })();
 
 /* ── the cups' own canvas ─────────────────────────────────────────── */
-const cr = new THREE.WebGLRenderer({ canvas:$('cups'), antialias:!COARSE, alpha:true });
+const cr = new THREE.WebGLRenderer({ canvas:$('cups'), antialias:false, alpha:true });   // it only ever gets the ink pass's flat quad: the cups are smoothed in rtColor
 cr.setPixelRatio(DPR);
 studio(cr);
 /* If the browser takes this context back and returns it, three.js rebuilds its own state, but the
@@ -293,7 +293,7 @@ const comic = cup => cup.traverse(o => {
   cel(o.material);
 });
 
-const rtColor = new THREE.WebGLRenderTarget(1, 1, { samples:COARSE ? 0 : 4 }), rtNormal = new THREE.WebGLRenderTarget(1, 1);
+const rtColor = new THREE.WebGLRenderTarget(1, 1, { samples:4 }), rtNormal = new THREE.WebGLRenderTarget(1, 1);
 const normals = new THREE.MeshNormalMaterial({ side:THREE.DoubleSide });
 const INK = new THREE.ShaderMaterial({
   uniforms:{ tColor:{ value:rtColor.texture }, tNormal:{ value:rtNormal.texture }, uTexel:{ value:new THREE.Vector2(1, 1) }, uPx:{ value:1 } },
