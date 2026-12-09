@@ -26,11 +26,17 @@ const NEAR = PHONE ? 1200 : 2000, FAR = PHONE ? 3000 : 5000;
 /* onFrame({ scene, clip, toScene, map }) runs before each draw, for callers adding their own objects:
    clip maps scene metres to clip space (screen position = clip · p / w), toScene(lng, lat) gives [x, y].
    focus: draw only this area in full, the rest as a ghosted underdrawing (see FOCUS). */
+// Metres east and north of origin on the Mercator plane, and back.
+function sceneOf([lng0, lat0]){
+  const [ox, oy] = mercator(lng0, lat0), s = 1 / (EARTH * Math.cos(lat0 * Math.PI / 180));   // mercator units per metre
+  return { ox, oy, s,
+    toScene:(lng, lat) => { const [mx, my] = mercator(lng, lat); return [(mx - ox) / s, (oy - my) / s]; },
+    toLngLat:(x, y) => [(ox + x * s) * 360 - 180, Math.atan(Math.sinh(Math.PI * (1 - 2 * (oy - y * s)))) * 180 / Math.PI] };
+}
+
 export function cityLayer({ origin, onStatus = () => {}, onFrame = null, focus = null }){
-  const [ox, oy] = mercator(...origin);
-  const s = 1 / (EARTH * Math.cos(origin[1] * Math.PI / 180));      // mercator units per metre
+  const { ox, oy, s, toScene } = sceneOf(origin);
   const L = new THREE.Matrix4().makeTranslation(ox, oy, 0).scale(new THREE.Vector3(s, -s, s));
-  const toScene = (lng, lat) => { const [mx, my] = mercator(lng, lat); return [(mx - ox) / s, (oy - my) / s]; };
   const mask = focus ? focusMask(focusPolygons(focus), toScene) : null;
   FOCUS.uFocus.value = mask ? mask.texture : WHITE;
   FOCUS.uFocusBox.value.set(...(mask ? [mask.x0, mask.y1, 1 / (mask.w * mask.res), 1 / (mask.h * mask.res)] : [0, 0, 0, 0]));
@@ -146,6 +152,7 @@ export function cityLayer({ origin, onStatus = () => {}, onFrame = null, focus =
       if(!l.group || Math.hypot(l.x - vx, l.y - vy) < FAR + 2500) continue;
       scene.remove(l.group);
       l.group.traverse(o => {
+        if(o.userData.shared){ o.dispose?.(); return; }          // planted trees: the city's own crowns and bark
         o.geometry?.dispose();
         for(const m of [o.material].flat()){
           if(!m || m === inkMaterial || m === keptInk) continue;   // the ink programs every tile shares
@@ -172,8 +179,9 @@ export function cityLayer({ origin, onStatus = () => {}, onFrame = null, focus =
     next.group.position.set(next.x, next.y, z);
     const keep = /bridge|hell-gate/.test(next.slug);           // bridges stay drawn across the rivers, focus or not
     if(keep) next.group.traverse(o => { if(o.material) [o.material].flat().forEach(m => m.userData.keep = KEEP); });
+    if(next.trees) next.group.add(...plant(next.trees));
     next.group.traverse(o => {
-      if(o.isMesh){ o.castShadow = o.receiveShadow = true; [o.material].flat().forEach(washed); }
+      if(o.isMesh){ o.castShadow = !o.userData.noShadow; o.receiveShadow = true; [o.material].flat().forEach(washed); }
       else if(o.isLine){ o.material.color.setRGB(0.03, 0.025, 0.02); ghosted(o.material); }   // cables and hangers: already ink
     });
     try{
@@ -185,6 +193,24 @@ export function cityLayer({ origin, onStatus = () => {}, onFrame = null, focus =
     shadowsDirty = true;
     map.triggerRepaint();
     setTimeout(update, 50);                                     // then the next one in sight, if any
+  }
+
+  // Trees a landmark plants ([x, y, height, crown radius, '#rrggbb', ground z], metres from it), drawn as the city's own.
+  function plant(list){
+    const n = list.length, mat = new Float32Array(n * 16), col = new Float32Array(n * 3), c = new THREE.Color();
+    list.forEach(([x, y, h, r, hex, z = 0], i) => {
+      const k = Math.abs(Math.sin(x * 12.9898 + y * 78.233) * 43758.5453) % 1, a = k * Math.PI * 2, cs = Math.cos(a) * r, sn = Math.sin(a) * r;
+      mat.set([cs, sn, 0, 0, -sn, cs, 0, 0, 0, 0, h, 0, x, y, z - 0.3, 1], i * 16);
+      c.set(hex).multiplyScalar(1.8 + 0.3 * ((k * 7) % 1)).toArray(col, i * 3);
+    });
+    const [crown, leaves, depth] = foliage.broadleaf, top = new THREE.InstancedMesh(crown, leaves, n), stem = new THREE.InstancedMesh(trunk, bark, n);
+    top.instanceMatrix.array.set(mat);
+    stem.instanceMatrix.array.set(mat);
+    top.instanceColor = new THREE.InstancedBufferAttribute(col, 3);
+    top.customDepthMaterial = depth;
+    for(const m of [top, stem]){ m.userData.shared = true; m.computeBoundingSphere(); }
+    top.boundingSphere.radius += 15;
+    return [top, stem];
   }
 
   function pump(){
@@ -272,7 +298,7 @@ export function cityLayer({ origin, onStatus = () => {}, onFrame = null, focus =
     g.setAttribute('position', new THREE.BufferAttribute(t.data.ground.pos, 3));
     g.setIndex(new THREE.BufferAttribute(t.data.ground.idx, 1));
     g.computeBoundingSphere();
-    const ground = new THREE.Mesh(g, shade);
+    const ground = Object.assign(new THREE.Mesh(g, shade), { renderOrder:-10 });   // first of the transparent things: see landmarks/911-memorial.js
     ground.receiveShadow = true;
     t.near.add(ground);
     scene.add(t.near);
@@ -398,18 +424,20 @@ export function focusPolygons(focus){
   throw new Error('focus: a [lng, lat] ring, or a GeoJSON Polygon, MultiPolygon or Feature');
 }
 
-// The focus mask, 20 m a pixel: the polygons filled, grown 100 m by stroking, then three box blurs (~50 m).
+/* The focus mask, 40 m a pixel: the polygons filled, grown 1.8 km by stroking, then three box blurs. So it's
+   whole across the rivers to the neighbouring shores and a block or two in, about 1.1 km, and fades out by
+   about 2.5 km. Ghosting the waterfront across the river looked like the city had been bleached there. */
 function focusMask(polys, toScene){
-  const res = 20, pad = 600, rings = polys.flat().map(r => r.map(([lng, lat]) => toScene(lng, lat))), pts = rings.flat();
+  const res = 40, pad = 2600, rings = polys.flat().map(r => r.map(([lng, lat]) => toScene(lng, lat))), pts = rings.flat();
   const x0 = Math.min(...pts.map(p => p[0])) - pad, y1 = Math.max(...pts.map(p => p[1])) + pad;
   const w = Math.ceil((Math.max(...pts.map(p => p[0])) + pad - x0) / res), h = Math.ceil((y1 - Math.min(...pts.map(p => p[1])) + pad) / res);
   const c = Object.assign(document.createElement('canvas'), { width:w, height:h }), g = c.getContext('2d', { willReadFrequently:true });
   g.setTransform(1 / res, 0, 0, -1 / res, -x0 / res, y1 / res);   // scene metres, north up
   g.beginPath();
   for(const r of rings){ r.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.closePath(); }
-  g.fillStyle = g.strokeStyle = '#fff'; g.lineWidth = 200; g.lineJoin = 'round';
+  g.fillStyle = g.strokeStyle = '#fff'; g.lineWidth = 3600; g.lineJoin = 'round';
   g.fill('evenodd'); g.stroke();
-  const px = g.getImageData(0, 0, w, h).data, data = new Uint8Array(w * h), t = new Float32Array(w * h), k = 2;
+  const px = g.getImageData(0, 0, w, h).data, data = new Uint8Array(w * h), t = new Float32Array(w * h), k = 5;
   for(let i = 0; i < data.length; i++) data[i] = px[i * 4];
   for(let pass = 0; pass < 3; pass++){
     for(let y = 0; y < h; y++) for(let x = 0; x < w; x++){ let a = 0; for(let d = -k; d <= k; d++) a += data[y * w + Math.min(w - 1, Math.max(0, x + d))]; t[y * w + x] = a / (2 * k + 1); }
@@ -418,6 +446,17 @@ function focusMask(polys, toScene){
   const texture = Object.assign(new THREE.DataTexture(data, w, h, THREE.RedFormat),
     { magFilter:THREE.LinearFilter, minFilter:THREE.LinearFilter, unpackAlignment:1, needsUpdate:true });
   return { data, w, h, x0, y1, res, texture };
+}
+
+/* The same mask as paper for the flat map: paper where the focus fades out, clear where it's whole. For a
+   MapLibre image source: a PNG and its corners [lng, lat], clockwise from the top left. */
+export function focusPaper(focus, origin, [r, g, b] = [243, 237, 225], opacity = 0.85){
+  const { toScene, toLngLat } = sceneOf(origin), m = focusMask(focusPolygons(focus), toScene);
+  const c = Object.assign(document.createElement('canvas'), { width:m.w, height:m.h }), x = c.getContext('2d'), img = x.createImageData(m.w, m.h);
+  for(let i = 0; i < m.data.length; i++) img.data.set([r, g, b, Math.round(opacity * (255 - m.data[i]))], i * 4);
+  x.putImageData(img, 0, 0);
+  const x1 = m.x0 + m.w * m.res, y0 = m.y1 - m.h * m.res;
+  return { url:c.toDataURL(), coordinates:[toLngLat(m.x0, m.y1), toLngLat(x1, m.y1), toLngLat(x1, y0), toLngLat(m.x0, y0)] };
 }
 
 // Ghost an unlit material out of focus too: ground shadows thin out, ink lines on landmarks fade to paper.

@@ -3,7 +3,7 @@
    Manhattan and the edges of Brooklyn, Queens and the Bronx, from open data at true scale.
    Buildings, trees and their materials stream in as map tiles (tiles/, built by scripts/tiles.py).
    Terrain: AWS Terrarium elevation tiles (USGS 3DEP). Needs maplibregl on window. */
-import { cityLayer, focusPolygons, SUN_AZIMUTH } from './city.js';
+import { cityLayer, focusPolygons, focusPaper, SUN_AZIMUTH } from './city.js';
 
 // Lengths on the ground in metres -> line pixels at any zoom (MapLibre's 512 px tiles, at ~40.78°N).
 const m = v => ['interpolate',['exponential',2],['zoom'], 0,['*',v,1 / 59270], 24,['*',v,2 ** 24 / 59270]];
@@ -122,15 +122,12 @@ export const MANHATTAN = { type:'MultiPolygon', coordinates:[
   [[[-74.04388,40.69019],[-74.04615,40.69112],[-74.04717,40.69099],[-74.0472,40.69042],[-74.04689,40.69006],[-74.04743,40.6898],[-74.04759,40.68998],[-74.04773,40.68992],[-74.04748,40.68961],[-74.0468,40.68995],[-74.04628,40.68933],[-74.04439,40.68852],[-74.04364,40.68877],[-74.04347,40.68964],[-74.04255,40.68996],[-74.0427,40.69016],[-74.04351,40.68969],[-74.04388,40.69019]]],   // Liberty Island
 ]};
 
-// Out of focus, the ground is mostly paper: everything but the focus, as one polygon with the focus for holes
-// (and the focus's own holes as polygons again), and the focus outlined in ink.
-function outOfFocus(polys){
-  const area = r => r.reduce((a, [x, y], i) => { const [u, v] = r[(i + 1) % r.length]; return a + x * v - u * y; }, 0);
-  const cw = r => area(r) > 0 ? [...r].reverse() : r;    // a hole runs the other way round from its outer ring
+// Out of focus, the ground is mostly paper: focusPaper() lays it on round the focus, fading in over the
+// neighbouring shores; beyond its picture, this covers the rest of the world. The focus is outlined in ink.
+function outOfFocus(polys, corners){
   const world = [[-180, -85], [180, -85], [180, 85], [-180, 85], [-180, -85]];
   return { type:'FeatureCollection', features:[
-    { type:'Feature', properties:{ kind:'out' },
-      geometry:{ type:'MultiPolygon', coordinates:[[world, ...polys.map(p => cw(p[0]))], ...polys.flatMap(p => p.slice(1).map(h => [cw(h).reverse()]))] } },
+    { type:'Feature', properties:{ kind:'out' }, geometry:{ type:'Polygon', coordinates:[world, [...corners, corners[0]]] } },
     { type:'Feature', properties:{ kind:'in' }, geometry:{ type:'MultiPolygon', coordinates:polys } }] };
 }
 
@@ -139,9 +136,10 @@ function outOfFocus(polys){
 // Phones and tablets get a smaller drawing budget: iOS ends a tab that holds too much graphics memory,
 // and a 3x screen at full resolution with 4x antialiasing is ~100 MB for the map's canvas alone.
 const COARSE = matchMedia('(pointer: coarse)').matches;
+const ORIGIN = [-73.965, 40.782];                       // Central Park; the scene is measured from here
 
 export function cityMap(container, { view, hash = false, ...layer } = {}){
-  const focus = layer.focus && focusPolygons(layer.focus);
+  const focus = layer.focus && focusPolygons(layer.focus), faded = layer.focus && focusPaper(layer.focus, ORIGIN);
   const map = new maplibregl.Map({
     container, ...view, hash,
     maxPitch:80, canvasContextAttributes:{ antialias:!COARSE },
@@ -158,7 +156,7 @@ export function cityMap(container, { view, hash = false, ...layer } = {}){
         streets:{ type:'vector', minzoom:13, maxzoom:16, bounds:[-74.03, 40.69, -73.89, 40.885],
                   tiles:[new URL('streets/', location.href).href + '{z}/{x}/{y}.pbf'],   // braces added after URL(), so they stay unencoded
                   attribution:'Streets: NYC Planimetric Database, OpenStreetMap' },
-        ...(focus && { focus:{ type:'geojson', data:outOfFocus(focus) } })
+        ...(focus && { focus:{ type:'geojson', data:outOfFocus(focus, faded.coordinates) }, faded:{ type:'image', ...faded } })
       },
       // ponytail: ~3–10 m DEM; swap for the NYC 2017 1-ft LiDAR DEM (pre-tiled to terrarium PMTiles) for rock outcrops
       terrain:{ source:'dem', exaggeration:1 },
@@ -220,6 +218,7 @@ export function cityMap(container, { view, hash = false, ...layer } = {}){
         ...(focus ? [
           { id:'focus-fade', type:'fill', source:'focus', filter:['==',['get','kind'],'out'],
             paint:{ 'fill-color':'#f3ede1', 'fill-opacity':0.85 } },
+          { id:'focus-paper', type:'raster', source:'faded', paint:{ 'raster-fade-duration':0 } },
           { id:'focus-edge', type:'line', source:'focus', filter:['==',['get','kind'],'in'], layout:{ 'line-join':'round' },
             paint:{ 'line-color':INK, 'line-width':hair(2), 'line-opacity':0.85 } }] : [])
       ]
@@ -228,7 +227,7 @@ export function cityMap(container, { view, hash = false, ...layer } = {}){
   // before any tile is drawn; a background layer never fires styleimagemissing, so lazy loading isn't an option
   map.once('style.load', () => { for(const id in MATERIALS) map.addImage(id, MATERIALS[id](), { pixelRatio:2 }); });
   map.getCanvasContainer().appendChild(paper());          // under markers added later
-  map.on('load', () => map.addLayer(cityLayer({ origin:[-73.965, 40.782], ...layer })));   // Central Park; the scene is measured from here
+  map.on('load', () => map.addLayer(cityLayer({ origin:ORIGIN, ...layer })));
   // If the browser takes the graphics context back (iOS does, under memory pressure or in the background),
   // the city's GPU state is gone with it: start again rather than limp on with a broken map.
   map.on('webglcontextrestored', () => location.reload());

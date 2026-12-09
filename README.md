@@ -25,8 +25,11 @@ the camera glides to that place at a fixed zoom and tilts down onto it, and a
 line drops from the cup to the building. Once it's still, the camera swings round
 to that place's best angle, worked out from the tiles: a three-quarter view of its
 street front that its neighbours don't hide, turned to keep a bridge in the
-frame whenever one is in reach, and zoomed in when a landmark stands close by. Everything outside Manhattan fades to
-an underdrawing (`focus: MANHATTAN`). View Tray flies every cup off the row onto a
+frame whenever one is in reach, and zoomed in when a landmark stands close by. Everything beyond Manhattan's
+neighbouring shores fades to an underdrawing (`focus: MANHATTAN`): the waterfronts across the rivers and a block or
+two in stay drawn, about 1.1 km, and the rest shades off to paper by about 2.5 km. Landmarks can plant trees of
+their own (the 9/11 Memorial's oak grove, Little Island's) and the memorial's pools sink below the street through
+openings cut with the stencil buffer (see `landmarks/911-memorial.js`). View Tray flies every cup off the row onto a
 wooden tray, in the same order, each beside a card with its details; clicking one
 goes back to it in the city. About carries the rating method and sources. Explore City
 slides the panel's paper off the edges and sends the cups away, so the map can be

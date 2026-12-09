@@ -7,6 +7,12 @@
    several metres out. Glass with white concrete slab edges. The stacking here is generated from a
    fixed seed, so it has the character of the real building, not its exact floor-by-floor offsets.
 
+   At its foot, at the corner of Leonard and Church, sits Anish Kapoor's untitled sculpture (2023), known
+   as the Bean: some 14.6 m long and 5.8 m tall of mirror-polished stainless steel, pressed under the
+   tower's corner as if squeezed out by its weight. Here it's a squashed ellipsoid whose colours are a
+   comic-book chrome: what it would reflect, by which way each part faces (sky up top, the street's dark
+   band round its middle with a hard white glint, the warm pavement underneath).
+
    Plan coordinates: metres on the downtown grid from the anchor (a along Leonard Street, b up Church
    Street); the group turns them to true east/north. */
 import * as THREE from 'three';
@@ -41,10 +47,39 @@ export default {
       z = z1; f += n;
     }
     const g = k.group();
+    g.add(bean());
     g.rotation.z = -GRID;
     return new THREE.Group().add(g);
   }
 };
+
+// Kapoor's bean, out on the pavement in front of the corner of the lobby.
+function bean(){
+  const geo = new THREE.SphereGeometry(1, 72, 44), p = geo.attributes.position;
+  for(let i = 0; i < p.count; i++){
+    let x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    y *= 1 - .14 * Math.exp(-x * x * 5) * (y > 0 ? 1 : 0);   // a kidney's waist on the side against the building
+    x *= 7.3; y *= 3.9; z *= 3.2;
+    if(z > 1.9) z = 1.9 + (z - 1.9) * .28;                     // pressed flat on top
+    p.setXYZ(i, x, y, z + 3.05);                               // its foot just into the pavement
+  }
+  geo.computeVertexNormals();
+  const n = geo.attributes.normal, col = [], c = new THREE.Color();
+  const sky = [new THREE.Color('#e6eef2'), new THREE.Color('#86aac6')], street = new THREE.Color('#3e444c');
+  const glint = new THREE.Color('#ffffff'), ground = [new THREE.Color('#a8957c'), new THREE.Color('#5b5045')];
+  for(let i = 0; i < n.count; i++){
+    const nz = n.getZ(i);
+    if(nz > .32) c.copy(sky[0]).lerp(sky[1], (nz - .32) / .68);   // the sky, deepening overhead
+    else if(nz > .2) c.copy(glint);                                // a hard white glint on the horizon
+    else if(nz > -.08) c.copy(street);                             // the street and the buildings across it
+    else c.copy(ground[0]).lerp(ground[1], Math.min(1, -nz));      // the pavement, darker underneath
+    col.push(c.r, c.g, c.b);
+  }
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors:true, roughness:.3 }));
+  m.position.set(10.5, -18.2, 0);
+  return m;
+}
 
 // One storey: the white slab edge, then floor-to-ceiling glass in 1.5 m panes.
 function paintFloor(R){
