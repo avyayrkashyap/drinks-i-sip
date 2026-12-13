@@ -140,7 +140,11 @@
   body.tray-open .card-wrap,body.tray-open .burst,body.tray-open .tip,body.tray-open #thread,body.tray-open .loading{opacity:0;pointer-events:none}
   body.tray-open #explore{display:none}
   /* the neighborhood picker, sitting on the tray above the cups; the list is styled where the browser allows it */
-  .filters{display:flex;flex-wrap:wrap;gap:10px;margin:0 0 22px}
+  .filters{display:flex;gap:10px;margin:0 0 22px}
+  /* one line: the neighborhood gives way, cut short with an ellipsis, and the rating keeps its width */
+  .filters>.pick:first-child{min-width:0}
+  .filters>.pick:first-child>button{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .filters>.pick:last-child{flex-shrink:0}
   .pick>button{font:700 12px/1 var(--letter);letter-spacing:.08em;text-transform:uppercase;color:var(--ink);cursor:pointer;
                padding:9px 34px 8px 12px;border:2.5px solid var(--ink);border-radius:3px;box-shadow:3px 3px 0 var(--ink);
                background:var(--pop) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M0 0h10L5 6z' fill='%231a1410'/%3E%3C/svg%3E") no-repeat right 11px center/10px}
