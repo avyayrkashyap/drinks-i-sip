@@ -735,6 +735,12 @@ pop($('rate-btn'), $('rate-pop'), () => lo);
 lo.oninput = () => { lo.value = Math.min(+lo.value, +hi.value); want.lo = +lo.value; filter(); };
 hi.oninput = () => { hi.value = Math.max(+hi.value, +lo.value); want.hi = +hi.value; filter(); };
 
+// a tap outside an open filter only closes it: the browser shuts the popover, and the click that
+// tap would have made (back to the city, off a card) is swallowed here before anything hears it
+let shutting = false;
+addEventListener('pointerdown', e => { shutting = !!document.querySelector(':popover-open') && !e.target.closest('.pick'); }, true);
+addEventListener('click', e => { if(shutting){ shutting = false; e.stopPropagation(); e.preventDefault(); } }, true);
+
 function filter(){
   let n = 0;
   for(const c of cups){ const off = !fits(c); slots[c.k].parentNode.hidden = off; n += !off; }
