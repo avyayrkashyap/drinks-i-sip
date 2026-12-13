@@ -603,12 +603,14 @@ box.addEventListener('wheel', e => {
 const step = d => { goal = clamp(Math.round(goal) + d, 0, last); wake(); };
 
 /* ── pointing at cups ─────────────────────────────────────────────── */
+// A cup's target is the whole box it's drawn in, and never less than 44 × 44 px however small it looks
+// (WCAG 2.5.5); where targets overlap, the cup whose middle is nearest wins.
 function pick(pt){
   let best = null, bestD = Infinity;
   for(const c of cups){
     if(!c.g.visible || c === held) continue;
-    const d = Math.hypot(pt.x - c.sx, pt.y - c.sy);
-    if(d < Math.max(c.size * .55, 22) && d < bestD){ best = c; bestD = d; }
+    const dx = Math.abs(pt.x - c.sx), dy = Math.abs(pt.y - c.sy), d = Math.hypot(dx, dy);
+    if(dx <= Math.max(c.size * c.wr / 2 + 4, 22) && dy <= Math.max(c.size / 2 + 4, 22) && d < bestD){ best = c; bestD = d; }
   }
   return best;
 }
@@ -629,7 +631,11 @@ map.on('mousemove', e => {
 });
 map.on('mouseout', () => { hover = -1; wake(); });
 map.on('click', e => {
-  if(exploring) return;
+  if(exploring){                            // a tapped cup in the sky is chosen, and keeps its line while it's in view
+    const c = skyT > .5 && pick(at(e));
+    if(c){ picked = c; setSpot(c); }
+    return;
+  }
   const c = pick(at(e));
   if(!c) return;
   if(c.k === Math.round(u) && tilt > .5) pickUp();
@@ -796,6 +802,7 @@ function explore(on){
   $('explore').setAttribute('aria-pressed', on);
   for(const h of HANDLERS) map[h][on ? 'enable' : 'disable']();
   hover = -1;
+  picked = null;
   setSpot(on && sky ? cups[Math.round(u)] : null);   // the cup you came from keeps its line, to start with
   if(on) map.addControl(nav, 'bottom-right');
   else {
@@ -817,10 +824,10 @@ $('explore').onclick = () => explore(!exploring);
    One place at a time is named along the bottom, with a line drawn out from its cup down to it:
    the one you came from, until you look at another (a cup within AIM of the middle of the screen,
    the nearest if there are several); if its cup goes out of sight, the nearest cup still in sight;
-   and nothing once there's no cup in sight at all. */
+   and nothing once there's no cup in sight at all. A cup you tap beats all of these while it's in view. */
 const SKY = 70, CUP_M = 55, AIM = .18;     // m, m, and how far off the middle (in screen widths) counts as looking at it
-let sky = false, skyT = 0, spotted = null, spotAt = 0, spotT0 = 0;
-$('sky').onclick = () => { sky = !sky; $('sky').setAttribute('aria-pressed', sky); setSpot(sky ? cups[Math.round(u)] : null); };
+let sky = true, skyT = 0, spotted = null, picked = null, spotAt = 0, spotT0 = 0;
+$('sky').onclick = () => { sky = !sky; $('sky').setAttribute('aria-pressed', sky); picked = null; setSpot(sky ? cups[Math.round(u)] : null); };
 // where a place's cup is on screen, and how far off: the cup itself if it's up, else where it would hang
 function where(c){
   if(skyT > .5) return c.g.visible ? { x:c.sx, y:c.sy, d:c.dist } : null;
@@ -828,6 +835,8 @@ function where(c){
   return p && p.x > 0 && p.x < innerWidth && p.y > 0 && p.y < innerHeight ? p : null;
 }
 function inSight(){
+  if(picked && where(picked)) return picked;   // one you tapped, until it's out of view
+  picked = null;
   let look = null, near = null, keep = false, still = false;
   for(const c of cups){
     const p = where(c);
