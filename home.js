@@ -543,7 +543,7 @@ function tick(t){
   trayT = clamp(trayT + (trayOpen ? dt : -dt) / 1.1, 0, 1);
   exploreT = clamp(exploreT + (exploring || brewing ? dt : -dt) / .9, 0, 1);
   skyT = clamp(skyT + (exploring && sky ? dt : -dt) / .8, 0, 1);
-  if(t - spotAt > 200){ spotAt = t; setSpot(exploring && sky ? inSight() : null);   // no cups up, no line and no name }
+  if(t - spotAt > 200){ spotAt = t; setSpot(exploring && sky ? inSight() : null); }   // no cups up, no line and no name
 
   const mid = cups[Math.round(u)];
   // only once settled does the camera swing round to the place's best angle; any move swings it straight back
