@@ -30,7 +30,10 @@ frame whenever one is in reach, and zoomed in when a landmark stands close by. E
 neighbouring shores fades to an underdrawing (`focus: MANHATTAN`): the waterfronts across the rivers and a block or
 two in stay drawn, about 1.1 km, and the rest shades off to paper by about 2.5 km. Landmarks can plant trees of
 their own (the 9/11 Memorial's oak grove, Little Island's) and the memorial's pools sink below the street through
-openings cut with the stencil buffer (see `landmarks/911-memorial.js`). View Tray flies every cup off the row onto a
+openings cut with the stencil buffer (see `landmarks/911-memorial.js`). Times Square runs its classic signs
+(`landmarks/times-square.js`): Camel's smoke rings, Wrigley's neon fish, Bond's waterfall, Coca-Cola, Cup Noodles'
+steaming cup and the old bulb signs, with the zipper and the ball on One Times Square, animating only while the
+camera is down among them. View Tray flies every cup off the row onto a
 wooden tray, in the same order, each beside a card with its details; clicking one
 goes back to it in the city. About carries the rating method and sources. Explore City
 slides the panel's paper off the edges and sends the cups away, so the map can be

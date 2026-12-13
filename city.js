@@ -43,6 +43,9 @@ export function cityLayer({ origin, onStatus = () => {}, onFrame = null, focus =
   FOCUS.uFocusBox.value.set(...(mask ? [mask.x0, mask.y1, 1 / (mask.w * mask.res), 1 / (mask.h * mask.res)] : [0, 0, 0, 0]));
 
   const scene = new THREE.Scene();
+  // Landmarks that move (Times Square's signs) ask for the next frame while they're drawn: ~12 a second, ~8 on a phone.
+  let again = 0;
+  scene.userData.again = () => { again ||= setTimeout(() => { again = 0; map?.triggerRepaint(); }, PHONE ? 125 : 80); };
   scene.add(new THREE.HemisphereLight(0xcfe0f2, 0x8a8378, 1.7));
   const sun = new THREE.DirectionalLight(0xfff1dc, 3.2);
   sun.castShadow = true;
