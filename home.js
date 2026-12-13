@@ -146,17 +146,27 @@ function blocked(a, b, near, skip){
   return false;
 }
 
+// the buildings within 900 m of a place, and which one is its own: fetched once, the first time they're needed
+function surroundings(c){
+  return c.around ??= buildingsNear(c.p.lng, c.p.lat).then(all => {
+    const P = toM([c.p.lng, c.p.lat]);
+    c.near = all.filter(B => Math.hypot((B.box[0] + B.box[2]) / 2 - P[0], (B.box[1] + B.box[3]) / 2 - P[1]) < 900);
+    c.bin = c.near.find(B => inside(P, B.ring))?.bin;
+    wake();
+    return c.near;
+  });
+}
+
 function bestView(c){
   if(c.view !== undefined) return;
   c.view = null;                            // working on it
-  Promise.all([buildingsNear(c.p.lng, c.p.lat), MARKS]).then(([all, marks]) => {
+  Promise.all([surroundings(c), MARKS]).then(([near, marks]) => {
     const P = toM([c.p.lng, c.p.lat]);
     const sights = marks.map(m => ({ ...m, d:Math.hypot(m.at[0] - P[0], m.at[1] - P[1]) }))
       .filter(m => m.d < (m.bridge ? 3200 : 650))
       .map(m => ({ ...m, q:[...m.at, m.bridge ? 45 : 90] }));     // aim at a bridge's deck, a tower's middle
-    const near = all.filter(B => Math.hypot((B.box[0] + B.box[2]) / 2 - P[0], (B.box[1] + B.box[3]) / 2 - P[1]) < 900);
     const home = near.find(B => inside(P, B.ring));
-    const bin = home?.bin, hT = Math.max(12, ...near.filter(B => B.bin === bin && bin).map(B => B.h));
+    const bin = c.bin, hT = Math.max(12, ...near.filter(B => B.bin === bin && bin).map(B => B.h));
     // its street fronts (the tiles mark each wall: 3 is a street front), each with its outward normal
     const fronts = [];
     if(home){
@@ -205,13 +215,16 @@ const padding = () => {
 
 /* ── the map ──────────────────────────────────────────────────────── */
 const loading = $('loading');
-let clip = null;
+let clip = null, eye = null;
+const invClip = new THREE.Matrix4();
 const map = cityMap('map', {
   focus:MANHATTAN,                          // the rest of the city fades to an underdrawing
   view:{ ...viewAt(u, 0), dragPan:false, scrollZoom:false, boxZoom:false, dragRotate:false, keyboard:false,
          doubleClickZoom:false, touchZoomRotate:false, touchPitch:false },
   onFrame:({ clip:m, toScene }) => {
     clip = m;
+    eye = new THREE.Vector4(0, 0, 1, 0).applyMatrix4(invClip.copy(m).invert());   // where clip-space w is zero, in scene metres
+    eye.divideScalar(eye.w);
     if(!cups[0].x) for(const c of cups) [c.x, c.y] = toScene(c.p.lng, c.p.lat);
   },
   onStatus:({ tiles, waiting, buildings }) => {
@@ -258,7 +271,7 @@ for(const sc of [rowScene, holdScene]){
 }
 /* The row's camera looks straight at a plane where one unit is UNIT pixels, so a screen
    position maps straight onto it; the cups lean back a little to show their drink. */
-const UNIT = 60, FOV = 20, LEAN = .3;
+const UNIT = 60, FOV = 20, LEAN = .3, ROLL = new THREE.Quaternion(), FRONT = new THREE.Vector3(0, 0, 1);
 const rowCam = new THREE.PerspectiveCamera(FOV, 1, .1, 2000);
 const holdCam = new THREE.PerspectiveCamera(38, 1, .1, 100);
 const DIR = new THREE.Vector3(0, .5, .87).normalize();   // the hold camera sits in front of and above the cup
@@ -356,6 +369,7 @@ function dress(c, label = null){
   }
   const cup = buildCup({ ...cfg, labelTexture:label, liquidMaterial:c.mat });   // its base at its origin, label facing +z
   comic(cup);
+  c.wr = new THREE.Box3().setFromObject(cup).getSize(new THREE.Vector3()).x / c.h;   // its width, over its height
   cup.position.y = -c.h / 2;
   if(c.cup){ c.g.remove(c.cup); c.cup.traverse(o => o.geometry?.dispose()); }
   c.cup = cup;
@@ -407,38 +421,91 @@ function layout(dt){
     c.sy = L.y * H + (c.size - L.small) * .35 - 5 * c.hov;
     if(trayT > 0){                          // on its way to (or sitting in) its place on the tray, one after another
       const r = slots[c.k].getBoundingClientRect(), e = ease(clamp(trayT * (1 + N * .03) - c.k * .03, 0, 1));
-      c.sx += (r.left + r.width / 2 - c.sx) * e;
-      c.sy += (r.top + r.height * .5 - c.sy) * e;
-      c.size += (r.height * .74 + 8 * c.hov - c.size) * e;
+      if(slots[c.k].parentNode.hidden) c.size *= 1 - e;   // filtered out: shrinks away where it stood
+      else {
+        c.sx += (r.left + r.width / 2 - c.sx) * e;
+        c.sy += (r.top + r.height * .5 - c.sy) * e;
+        c.size += (r.height * .74 + 8 * c.hov - c.size) * e;
+      }
     }
     if(exploreT > 0){                       // up and away off the top, the middle one last
       const e = ease(clamp(exploreT * (1 + .08 * 6) - .08 * Math.max(0, 6 - Math.abs(d)), 0, 1));
       c.sy -= (c.sy + c.size + 30) * e;
     }
-    c.g.visible = c.sx > -c.size && c.sx < W + c.size && c.sy > -c.size && c.sy < H + c.size;
-    const x = (c.sx - W / 2) / UNIT, y = (H / 2 - c.sy) / UNIT;
-    c.g.position.set(x, y, 0);
-    c.g.scale.setScalar(c.size / UNIT / c.h);
-    c.g.rotation.set(LEAN, Math.atan2(-x, D), 0);   // label toward the camera, top tipped to it
+    c.dz = 0; c.tilt = LEAN; c.roll = 0;
+    if(skyT > 0){                           // or hanging over its own place, as big as the distance makes it
+      const p = project(c, roof(c) + SKY), e = ease(skyT);
+      if(p){
+        const size = clamp(CUP_M * map.getCanvas().clientHeight / (2 * TAN_V * p.d), 22, 150);
+        c.sx += (p.x - c.sx) * e; c.sy += (p.y - c.sy) * e; c.size += (size - c.size) * e;
+        c.dz = e * Math.min(p.d / 1500, 4); // nearer cups in front of further ones
+        c.dist = p.d;
+        // upright in the city: seen from as far above as the eye is, and leaning the way the city's verticals do there
+        const z = (c.ground ?? 0) + roof(c) + SKY, up = project(c, roof(c) + SKY + 30);
+        c.tilt += (Math.asin(clamp((eye.z - z) / p.d, -1, 1)) - LEAN) * e;
+        if(up) c.roll = -Math.atan2(up.x - p.x, p.y - up.y) * e;
+      } else if(e > .5) c.sy = -1e4;        // behind the camera
+    }
+  }
+  if(skyT > 0) apart(ease(skyT));
+  for(const c of cups){
+    if(c === held) continue;
+    const dz = c.dz;
+    c.g.visible = c.size > .5 && c.sx > -c.size && c.sx < W + c.size && c.sy > -c.size && c.sy < H + c.size;
+    const k = (D + dz) / D, x = (c.sx - W / 2) / UNIT, y = (H / 2 - c.sy) / UNIT;   // pushed back, and grown to look the same
+    c.g.position.set(x * k, y * k, -dz);
+    c.g.scale.setScalar(c.size / UNIT / c.h * k);
+    c.g.rotation.set(c.tilt, Math.atan2(-x, D), 0);   // label toward the camera, top tipped to it
+    if(c.roll) c.g.quaternion.premultiply(ROLL.setFromAxisAngle(FRONT, c.roll));   // turned in the screen's plane
+  }
+}
+
+/* Cups in the sky that would overlap on screen are pushed apart, each a box as wide and tall as it
+   looks, along whichever way frees them soonest (two at the very same place end up side by side).
+   Worked out afresh from where they hang every frame, so it settles without drifting; their
+   lines still drop to their own places. */
+function apart(e){
+  const up = cups.filter(c => c !== held && c.size > .5 && c.sy > -1e3);
+  for(let n = 0; n < 10; n++) for(let i = 0; i < up.length; i++) for(let j = i + 1; j < up.length; j++){
+    const a = up[i], b = up[j], dx = b.sx - a.sx, dy = b.sy - a.sy;
+    const ox = (a.size * a.wr + b.size * b.wr) / 2 + 6 - Math.abs(dx), oy = (a.size + b.size) / 2 + 6 - Math.abs(dy);
+    if(ox <= 0 || oy <= 0) continue;
+    if(ox < oy){ const m = (dx < 0 ? -1 : 1) * ox / 2 * e; a.sx -= m; b.sx += m; }
+    else { const m = (dy < 0 ? -1 : 1) * oy / 2 * e; a.sy -= m; b.sy += m; }
   }
 }
 
 /* ── the line from the middle cup down to its building ─────────────── */
 const tctx = $('thread').getContext('2d');
+const roof = c => c.p.height ?? 20;
+// where on screen a point z metres over a place lands, and how far it is from the eye (null if behind it)
+function project(c, z){
+  if(!clip || !c.x) return null;
+  c.ground ??= map.queryTerrainElevation([c.p.lng, c.p.lat]);
+  z += c.ground ?? 0;
+  const v = new THREE.Vector4(c.x, c.y, z, 1).applyMatrix4(clip);
+  if(v.w <= 0) return null;
+  const r = map.getCanvas().getBoundingClientRect();     // the map is a panel inset in the page
+  return { x:r.left + (v.x / v.w * .5 + .5) * r.width, y:r.top + (.5 - v.y / v.w * .5) * r.height,
+           d:Math.hypot(eye.x - c.x, eye.y - c.y, eye.z - z) };
+}
 function drawThread(){
   const W = innerWidth, H = innerHeight, dpr = LINE_DPR;
   tctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   tctx.clearRect(0, 0, W, H);
-  const c = cups[Math.round(u)], a = smooth(tilt * 1.4 - .2);
-  if(!clip || !c.x || a <= 0 || held) return;
-  c.ground ??= map.queryTerrainElevation([c.p.lng, c.p.lat]);
-  const v = new THREE.Vector4(c.x, c.y, (c.ground ?? 0) + (c.p.height ?? 20), 1).applyMatrix4(clip);
-  if(v.w <= 0) return;
-  const r = map.getCanvas().getBoundingClientRect();     // the map is a panel inset in the page
-  const tx = r.left + (v.x / v.w * .5 + .5) * r.width, ty = r.top + (.5 - v.y / v.w * .5) * r.height;
-  const fx = c.sx, fy = c.sy + c.size / 2 + 4;
-  const len = Math.hypot(tx - fx, ty - fy), k = 1 - (1 - a) ** 3;       // it draws itself down
-  const ex = fx + (tx - fx) * k, ey = fy + (ty - fy) * k;
+  if(held) return;
+  if(exploring){                            // a pin dropped in front of the place in sight, from its cup if it's up
+    const c = spotted, t = c && project(c, 1);
+    const f = c && (skyT > .99 && c.g.visible ? { x:c.sx, y:c.sy + c.size / 2 + 4 } : project(c, roof(c) + SKY));
+    if(t && f) pin(f.x, f.y, t.x, t.y, 1, ease(clamp((performance.now() - spotT0) / 700, 0, 1)));   // drawing itself out
+    return;
+  }
+  const c = cups[Math.round(u)], a = smooth(tilt * 1.4 - .2), t = a > 0 && project(c, roof(c));
+  if(t) pin(c.sx, c.sy + c.size / 2 + 4, t.x, t.y, a, 1 - (1 - a) ** 3);   // it draws itself down
+}
+// a line from (fx, fy) k of the way to (tx, ty), landing in a ring once it's there
+function pin(fx, fy, tx, ty, a, k){
+  const len = Math.hypot(tx - fx, ty - fy), ex = fx + (tx - fx) * k, ey = fy + (ty - fy) * k;
   tctx.globalAlpha = a;
   tctx.lineCap = 'round';
   for(const [w, col] of [[8, '#fffaf0'], [3.2, '#1a1410']]){
@@ -475,6 +542,8 @@ function tick(t){
   tilt += ((still ? 1 : 0) - tilt) * (1 - Math.exp(-(still ? 2.2 : 6) * dt));
   trayT = clamp(trayT + (trayOpen ? dt : -dt) / 1.1, 0, 1);
   exploreT = clamp(exploreT + (exploring || brewing ? dt : -dt) / .9, 0, 1);
+  skyT = clamp(skyT + (exploring && sky ? dt : -dt) / .8, 0, 1);
+  if(t - spotAt > 200){ spotAt = t; setSpot(exploring ? inSight() : null); }
 
   const mid = cups[Math.round(u)];
   // only once settled does the camera swing round to the place's best angle; any move swings it straight back
@@ -495,7 +564,7 @@ function tick(t){
   placeBurst(mid, still && !held);
 
   placeTip();
-  const busy = held || dragging || B.phase === 'fill' || B.phase === 'pour' || chocoOn || !still || (trayT > 0 && trayT < 1) || (exploreT > 0 && exploreT < 1) || Math.abs(tilt - 1) > .002 || Math.abs(rot - turned) > .002 || performance.now() < awakeUntil;
+  const busy = held || dragging || B.phase === 'fill' || B.phase === 'pour' || chocoOn || !still || (trayT > 0 && trayT < 1) || (exploreT > 0 && exploreT < 1) || (skyT > 0 && skyT < 1) || Math.abs(tilt - 1) > .002 || Math.abs(rot - turned) > .002 || performance.now() < awakeUntil;
   if(busy) requestAnimationFrame(tick); else running = false;
 }
 
@@ -614,14 +683,83 @@ grid.innerHTML = cups.map(c => `<li class="item" data-k="${c.k}"><div class="slo
     <p class="score" style="background:${paint(c.p.score)}"><b>${fmtScore(c.p.score)}</b><small>/10</small><i>${say(c.p.score)}</i></p>
     <ul class="facts">${facts(c.p)}</ul>
   </article></li>`).join('');
-$('tray-count').textContent = `${N} cups`;
-const slots = [...grid.querySelectorAll('.slot')];
+const slots = [...grid.querySelectorAll('.slot')], filters = $('filters');
+
+/* The filters: where it is and how it rated. Each is a button with a popover under it, so the browser
+   closes it on a click outside or Escape and hands focus back to the button. */
+const want = { hood:'', lo:0, hi:10 };
+const fits = (c, hood = want.hood) => (!hood || c.p.hood === hood) && c.p.score >= want.lo && c.p.score <= want.hi;
+const count = hood => cups.filter(c => fits(c, hood)).length;
+// a popover that opens under its button (and keeps there as the tray scrolls), focusing what focus() picks
+function place(panel){
+  const r = filters.querySelector(`[popovertarget="${panel.id}"]`).getBoundingClientRect();
+  const right = r.left > innerWidth / 2;    // past the middle, it hangs from the button's right edge so it stays on screen
+  panel.style.left = right ? 'auto' : `${r.left}px`;
+  panel.style.right = right ? `${innerWidth - r.right}px` : 'auto';
+  panel.style.top = `${r.bottom + 6}px`;
+}
+function pop(btn, panel, focus){
+  btn.type = 'button'; btn.setAttribute('popovertarget', panel.id); btn.setAttribute('aria-expanded', false);
+  panel.popover = 'auto';
+  panel.addEventListener('beforetoggle', e => {
+    place(panel);
+    btn.setAttribute('aria-expanded', e.newState === 'open');
+  });
+  panel.addEventListener('toggle', e => { if(e.newState === 'open') focus().focus(); });
+  btn.addEventListener('keydown', e => { if(e.key === 'ArrowDown'){ e.preventDefault(); panel.showPopover(); } });
+}
+
+// where: every neighborhood with a cup in it, and how many of them the rating lets through
+const hoodBtn = document.createElement('button'), hoodList = document.createElement('ul');
+hoodList.id = 'pick-hood'; hoodList.setAttribute('role', 'listbox'); hoodList.setAttribute('aria-label', 'Neighborhood');
+hoodBtn.setAttribute('aria-haspopup', 'listbox'); hoodBtn.setAttribute('aria-label', 'Neighborhood');
+const hoodWrap = document.createElement('div'); hoodWrap.className = 'pick'; hoodWrap.append(hoodBtn, hoodList);
+filters.prepend(hoodWrap);
+pop(hoodBtn, hoodList, () => hoodList.querySelector('[aria-selected="true"]'));
+const choose = li => { want.hood = li.dataset.v; hoodList.hidePopover(); filter(); };
+hoodList.onclick = e => { const li = e.target.closest('li'); if(li) choose(li); };
+hoodList.onkeydown = e => {
+  const li = document.activeElement;
+  if(e.key === 'ArrowDown' || e.key === 'ArrowUp'){ e.preventDefault(); (e.key === 'ArrowDown' ? li.nextElementSibling : li.previousElementSibling)?.focus(); }
+  else if(e.key === 'Enter' || e.key === ' '){ e.preventDefault(); choose(li); }
+};
+function drawHoods(){
+  const o = ['', ...HOODS.filter(h => cups.some(c => c.p.hood === h))].map(h => [h, `${h || 'All neighborhoods'} · ${count(h)}`]);
+  hoodList.innerHTML = o.map(([v, t]) => `<li role="option" tabindex="-1" data-v="${esc(v)}" aria-selected="${v === want.hood}">${esc(t)}</li>`).join('');
+  hoodBtn.textContent = o.find(([v]) => v === want.hood)[1];
+}
+
+// how it rated: two knobs on one track, whole numbers, neither passing the other
+const lo = $('rate-lo'), hi = $('rate-hi'), range = lo.parentNode;
+pop($('rate-btn'), $('rate-pop'), () => lo);
+lo.oninput = () => { lo.value = Math.min(+lo.value, +hi.value); want.lo = +lo.value; filter(); };
+hi.oninput = () => { hi.value = Math.max(+hi.value, +lo.value); want.hi = +hi.value; filter(); };
+
+function filter(){
+  let n = 0;
+  for(const c of cups){ const off = !fits(c); slots[c.k].parentNode.hidden = off; n += !off; }
+  $('none').hidden = n > 0;
+  drawHoods();
+  const { lo:a, hi:b } = want;
+  $('rate-btn').textContent = `${a === 0 && b === 10 ? 'Any rating' : a === b ? `Rated ${a}` : `Rated ${a}–${b}`} · ${n}`;
+  range.style.setProperty('--lo', a); range.style.setProperty('--hi', b);
+  lo.style.zIndex = a === b && a > 5 ? 2 : '';   // knobs stacked: the one that can still move goes on top
+  board.scrollTop = 0;
+  wake();
+}
+filter();
+// a button's words, or the back arrow with the words kept for screen readers
+const BACK = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M19,19V15q0-1.25-0.88-2.13T16,12H6.83l3.6,3.6L9,17L3,11L9,5l1.43,1.4L6.83,10H16q2.07,0 3.54,1.46Q21,12.93 21,15v4H19Z"/></svg>';
+function label(btn, text, back){
+  if(back){ btn.innerHTML = BACK; btn.setAttribute('aria-label', text); btn.title = text; }
+  else { btn.textContent = text; btn.removeAttribute('aria-label'); btn.removeAttribute('title'); }
+}
 let trayOpen = false, trayT = 0;
 function openTray(on){
   if(held || exploring || on === trayOpen) return;
   trayOpen = on;
   document.body.classList.toggle('tray-open', on);
-  $('tray-open').textContent = on ? 'Back to the city' : 'View Tray';
+  label($('tray-open'), on ? 'Back to the city' : 'View Tray', on);
   $('tray-open').setAttribute('aria-expanded', on);
   if(on) board.scrollTop = 0;
   hover = -1;
@@ -634,7 +772,7 @@ grid.addEventListener('click', e => {
 });
 grid.addEventListener('mouseover', e => { const it = e.target.closest('.item'), k = it ? +it.dataset.k : -1; if(k !== hover){ hover = k; wake(); } });
 grid.addEventListener('mouseleave', () => { hover = -1; wake(); });
-board.addEventListener('scroll', () => wake(), { passive:true });
+board.addEventListener('scroll', () => { const p = filters.querySelector(':popover-open'); if(p) place(p); wake(); }, { passive:true });
 
 /* ── exploring ─────────────────────────────────────────────────────────
    Explore City hands the map over: the cups fly up out of the way, the paper slides off the
@@ -648,10 +786,11 @@ function explore(on){
   if(held || trayT > 0 || on === exploring) return;
   exploring = on;
   document.body.classList.toggle('exploring', on);
-  $('explore').textContent = on ? 'Back to the cups' : 'Explore City';
+  label($('explore'), on ? 'Back to the cups' : 'Explore City', on);
   $('explore').setAttribute('aria-pressed', on);
   for(const h of HANDLERS) map[h][on ? 'enable' : 'disable']();
   hover = -1;
+  setSpot(on ? cups[Math.round(u)] : null); // the cup you came from keeps its line, to start with
   if(on) map.addControl(nav, 'bottom-right');
   else {
     map.removeControl(nav);
@@ -665,7 +804,44 @@ function explore(on){
   wake();
 }
 map.on('moveend', e => { if(e.cupsBack){ returning = false; lastView = ''; wake(); } });
+map.on('move', () => { if(exploring) wake(600); });    // the cups in the sky, and what's in sight, follow the map
 $('explore').onclick = () => explore(!exploring);
+
+/* Cups in the sky: each hangs SKY m over its own roof, CUP_M m tall, so it shrinks into the distance.
+   One place at a time is named along the bottom, with a line drawn out from its cup down to it:
+   the one you came from, until you look at another (a cup within AIM of the middle of the screen,
+   the nearest if there are several); if its cup goes out of sight, the nearest cup still in sight;
+   and nothing once there's no cup in sight at all. */
+const SKY = 70, CUP_M = 55, AIM = .18;     // m, m, and how far off the middle (in screen widths) counts as looking at it
+let sky = false, skyT = 0, spotted = null, spotAt = 0, spotT0 = 0;
+$('sky').onclick = () => { sky = !sky; $('sky').setAttribute('aria-pressed', sky); wake(); };
+// where a place's cup is on screen, and how far off: the cup itself if it's up, else where it would hang
+function where(c){
+  if(skyT > .5) return c.g.visible ? { x:c.sx, y:c.sy, d:c.dist } : null;
+  const p = project(c, roof(c) + SKY);
+  return p && p.x > 0 && p.x < innerWidth && p.y > 0 && p.y < innerHeight ? p : null;
+}
+function inSight(){
+  let look = null, near = null, keep = false, still = false;
+  for(const c of cups){
+    const p = where(c);
+    if(!p) continue;
+    const at = Math.hypot(p.x - innerWidth / 2, p.y - innerHeight / 2) < AIM * innerWidth;
+    if(c === spotted){ keep = true; still = at; }
+    if(!near || p.d < near.d) near = { c, d:p.d };
+    if(at && (!look || p.d < look.d)) look = { c, d:p.d };
+  }
+  return still ? spotted : look?.c ?? (keep ? spotted : near?.c ?? null);
+}
+const spotEl = $('spot');
+function setSpot(c){
+  if(c === spotted) return;
+  spotted = c;
+  spotT0 = performance.now();
+  spotEl.classList.toggle('on', !!c);
+  if(c) spotEl.innerHTML = `<b>${esc(c.p.place)}</b><i style="background:${paint(c.p.score)}">${fmtScore(c.p.score)}<small>/10</small></i>`;
+  wake();
+}
 
 /* ── about ── */
 const about = $('about');
@@ -684,7 +860,7 @@ $('prev').onclick = () => step(-1);
 $('next').onclick = () => step(1);
 $('hold-btn').onclick = () => pickUp();
 addEventListener('keydown', e => {
-  if(about.open || brewing) return;
+  if(about.open || brewing || document.querySelector(':popover-open')) return;   // an open list takes its own Escape
   if(e.key === 'Escape') held ? putBack() : exploring ? explore(false) : openTray(false);
   else if(exploring) return;                // the arrows pan the map
   else if(!held && !trayOpen && e.key === 'ArrowRight') step(1);
