@@ -543,7 +543,7 @@ function tick(t){
   trayT = clamp(trayT + (trayOpen ? dt : -dt) / 1.1, 0, 1);
   exploreT = clamp(exploreT + (exploring || brewing ? dt : -dt) / .9, 0, 1);
   skyT = clamp(skyT + (exploring && sky ? dt : -dt) / .8, 0, 1);
-  if(t - spotAt > 200){ spotAt = t; setSpot(exploring ? inSight() : null); }
+  if(t - spotAt > 200){ spotAt = t; setSpot(exploring && sky ? inSight() : null);   // no cups up, no line and no name }
 
   const mid = cups[Math.round(u)];
   // only once settled does the camera swing round to the place's best angle; any move swings it straight back
@@ -790,7 +790,7 @@ function explore(on){
   $('explore').setAttribute('aria-pressed', on);
   for(const h of HANDLERS) map[h][on ? 'enable' : 'disable']();
   hover = -1;
-  setSpot(on ? cups[Math.round(u)] : null); // the cup you came from keeps its line, to start with
+  setSpot(on && sky ? cups[Math.round(u)] : null);   // the cup you came from keeps its line, to start with
   if(on) map.addControl(nav, 'bottom-right');
   else {
     map.removeControl(nav);
@@ -807,14 +807,14 @@ map.on('moveend', e => { if(e.cupsBack){ returning = false; lastView = ''; wake(
 map.on('move', () => { if(exploring) wake(600); });    // the cups in the sky, and what's in sight, follow the map
 $('explore').onclick = () => explore(!exploring);
 
-/* Cups in the sky: each hangs SKY m over its own roof, CUP_M m tall, so it shrinks into the distance.
+/* See Cups puts the cups in the sky: each hangs SKY m over its own roof, CUP_M m tall, so it shrinks into the distance.
    One place at a time is named along the bottom, with a line drawn out from its cup down to it:
    the one you came from, until you look at another (a cup within AIM of the middle of the screen,
    the nearest if there are several); if its cup goes out of sight, the nearest cup still in sight;
    and nothing once there's no cup in sight at all. */
 const SKY = 70, CUP_M = 55, AIM = .18;     // m, m, and how far off the middle (in screen widths) counts as looking at it
 let sky = false, skyT = 0, spotted = null, spotAt = 0, spotT0 = 0;
-$('sky').onclick = () => { sky = !sky; $('sky').setAttribute('aria-pressed', sky); wake(); };
+$('sky').onclick = () => { sky = !sky; $('sky').setAttribute('aria-pressed', sky); setSpot(sky ? cups[Math.round(u)] : null); };
 // where a place's cup is on screen, and how far off: the cup itself if it's up, else where it would hang
 function where(c){
   if(skyT > .5) return c.g.visible ? { x:c.sx, y:c.sy, d:c.dist } : null;

@@ -76,7 +76,7 @@
           padding:8px 11px 7px;background:#fff;border:2.5px solid var(--ink);border-radius:3px;box-shadow:3px 3px 0 var(--ink)}
   .mast a:hover,.mast button:hover{background:var(--pop)}
   .mast a:active,.mast button:active{transform:translate(2px,2px);box-shadow:1px 1px 0 var(--ink)}
-  .mast button svg{display:block;width:1.5em;height:1.5em;margin:-.3em 0 -.2em}   /* the back arrow, no taller than a line of the words */
+  .mast button svg{display:block;width:1.5em;height:1.5em;margin:-.3em 0 -.2em}   /* the back arrow and the info icon, no taller than a line of the words */
   .mast .lead{background:var(--pop)}
   .mast .lead:hover{background:#fff}
 
@@ -261,9 +261,10 @@
   @media (max-width:640px) and (orientation:portrait){
     :root{--pt:15.5vh;--ps:8px;--pb:8px}
     .edge{box-shadow:4px 4px 0 var(--ink);border-width:3px}
-    .mark{font-size:26px;left:12px}
+    /* the title and the buttons share one line, shrinking with the screen to fit it */
+    .mark{font-size:min(26px,6vw);left:12px}
     .mast{right:10px;gap:5px}
-    .mast a,.mast button{font-size:10px;padding:6px 7px 5px;box-shadow:2px 2px 0 var(--ink)}
+    .mast a,.mast button{font-size:min(10px,2.45vw);letter-spacing:.05em;padding:6px 6px 5px;box-shadow:2px 2px 0 var(--ink)}
     .card-wrap{left:12px;right:12px;bottom:max(12px,env(safe-area-inset-bottom));width:auto;transform:none}
     .card{padding:22px 14px 0;touch-action:pan-y}
     .sleeve{height:38px;margin-bottom:8px}
@@ -276,8 +277,7 @@
     .burst .num{font-size:36px}
     .maplibregl-ctrl-bottom-right{top:calc(var(--pt) + 4px);bottom:auto}   /* the card's sheet covers the bottom */
     body.exploring .maplibregl-ctrl-bottom-right{top:auto;bottom:6px}
-    .mast{top:calc(max(12px,env(safe-area-inset-top)) + 38px)}   /* under the title: three buttons don't fit beside it */
-    .tray{padding:calc(max(12px,env(safe-area-inset-top)) + 80px) 10px 10px}
+    .tray{padding:calc(max(12px,env(safe-area-inset-top)) + 52px) 10px 10px}
     .tray-board{padding:20px 12px;border-radius:22px}
     .tray-grid{grid-template-columns:1fr;gap:16px}
     .item{grid-template-columns:86px 1fr}
@@ -303,8 +303,8 @@
 <nav class="mast">
   <button class="lead" id="tray-open" aria-controls="tray" aria-expanded="false">View Tray</button>
   <button id="explore" aria-pressed="false">Explore City</button>
-  <button id="sky" aria-pressed="false">Cups in the sky</button>
-  <button id="about-open" aria-haspopup="dialog">About</button>
+  <button id="sky" aria-pressed="false">See Cups</button>
+  <button id="about-open" aria-haspopup="dialog" aria-label="About" title="About"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M11 17h2v-6h-2v6zm1-15C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zM11 9h2V7h-2v2z"/></svg></button>
 </nav>
 
 <div class="card-wrap" id="card-wrap">

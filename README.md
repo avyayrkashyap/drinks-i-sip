@@ -16,7 +16,8 @@ model of the city, on a board and on a shelf. No build step, no dependencies.
 
 The map and the city come from `city-map.js` and `city.js` (shared with
 `nyc.html`); the buildings, trees and statues are pre-built tiles in `tiles/`
-(`scripts/tiles.py`), the streets are in `streets/` (`scripts/streets.py`), and
+(`scripts/tiles.py`), streamed a quarter tile at a time and kept only while they're in view or about
+to be (`city.js`, `update()`), the streets are in `streets/` (`scripts/streets.py`), and
 the hand-modelled landmarks and bridges are in `landmarks/`. The page itself is
 `home.js`: Manhattan lies across the screen (the Bronx left, the Battery right)
 under one evenly spaced row of cups, in the order their places come along the

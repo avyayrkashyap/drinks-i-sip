@@ -5,8 +5,9 @@
    elevation sampled from the same Terrarium tiles MapLibre drapes its ground over.
 
    Tiles come from tiles/ (built by scripts/tiles.py), and city-worker.js turns each one into
-   GPU-ready arrays off the main thread. Buildings load out to FAR metres from the view's
-   centre, trees and their ground shadows to NEAR; the sun's shadow map follows the view.
+   GPU-ready arrays off the main thread, a quarter of a tile at a time (~465 m a side). Only the
+   quarters the camera sees within FAR metres are kept, with the ring round them; trees and their
+   ground shadows only within NEAR; the sun's shadow map follows the view.
    Everything is drawn as an ink-and-watercolour illustration: see DRAWN LOOK. */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -66,7 +67,7 @@ export function cityLayer({ origin, onStatus = () => {}, onFrame = null, focus =
     falls:washed(new THREE.MeshStandardMaterial({ color:0xffffff, transparent:true, opacity:0.5, depthWrite:false, side:THREE.DoubleSide }))};
 
   /* ------------------------------------------------------------ streaming */
-  const tiles = new Map();          // 'x/y' -> { x, y, d, state, mesh, near, data }
+  const tiles = new Map();          // 'x/y' (a quarter tile, one zoom finer than index.z) -> { x, y, d, rank, state, mesh, near, data }
   const workers = Array.from({ length:Math.min(4, Math.max(1, (navigator.hardwareConcurrency || 4) - 1)) }, () => {
     const w = new Worker(new URL('./city-worker.js', import.meta.url), { type:'module' });
     w.postMessage({ origin:{ ox, oy, s }, focus:mask && { data:mask.data, w:mask.w, h:mask.h, x0:mask.x0, y1:mask.y1, res:mask.res } });
@@ -81,40 +82,41 @@ export function cityLayer({ origin, onStatus = () => {}, onFrame = null, focus =
     const hide = list.flatMap(l => l.hide?.bins || []);
     for(const w of workers) w.postMessage({ hide });
     marks = list.map(l => { const [mx, my] = mercator(l.lng, l.lat); return { ...l, x:(mx - ox) / s, y:(oy - my) / s, group:null }; });
+    j.n = 2 ** (j.z + 1);                                       // quarters of each tile: one zoom finer
+    j.chunks = j.tiles.flatMap(([x, y]) => [0, 1, 2, 3].map(p => [2 * x + (p & 1), 2 * y + (p >> 1)]));
     index = j;
     update();
   });
 
-  // Which tiles to keep: near the view's centre and on screen; drop those well past FAR.
+  /* Which quarters to keep. Each is a box from the ground to 350 m, a little wider than the quarter since a
+     building can reach past the quarter it's counted in. Loaded: those within FAR of the view's centre that
+     the camera sees, then those that might come into view next, inside a view 30% wider all round. Let go:
+     those outside a view 60% wider, or 500 m past FAR, so a small move back and forth doesn't reload them.
+     On a phone, holding every tile the view had passed through was what used up the memory. Until a frame
+     has been drawn the view isn't known, and the quarters within a kilometre stand in for it. */
+  const frustum = new THREE.Frustum(), wide = new THREE.Frustum(), wider = new THREE.Frustum(), widen = new THREE.Matrix4();
+  const lastClip = new THREE.Matrix4(), box = new THREE.Box3(), b0 = new THREE.Vector3(), b1 = new THREE.Vector3();
+  let clipSeen = false;
   function update(){
     if(!index || !map) return;
-    const N = 2 ** index.z, c = map.getCenter(), [cx, cy] = mercator(c.lng, c.lat);
-    const b = map.getBounds(), [bx0, by0] = mercator(b.getWest(), b.getNorth()), [bx1, by1] = mercator(b.getEast(), b.getSouth());
+    const N = index.n, c = map.getCenter(), [cx, cy] = mercator(c.lng, c.lat), PAD = 60;
     const metresTo = (x, y) => Math.hypot(Math.max(x / N - cx, 0, cx - (x + 1) / N), Math.max(y / N - cy, 0, cy - (y + 1) / N)) / s;
-    // Near the horizon (and with padding) getBounds() comes back wrong, even missing the centre,
-    // so a steep view keeps what lies within the camera's horizontal field of view instead.
-    const seen = Number.isFinite(eye.x) && eye.w !== 0;          // the eye render() last found, else the centre
-    const cam = seen ? { x:ox + eye.x * s, y:oy - eye.y * s } : { x:cx, y:cy };
-    const br = map.getBearing() * Math.PI / 180, cv = map.getCanvas();
-    const half = Math.atan(Math.tan(0.3217) * cv.clientWidth / Math.max(cv.clientHeight, 1)) + 0.2;   // MapLibre's 36.87° fov
-    const inView = (x, y) => {
-      const dx = (x + 0.5) / N - cam.x, dy = (y + 0.5) / N - cam.y, d = Math.hypot(dx, dy);
-      if(d < 1.5 / N) return true;
-      return Math.acos(Math.max(-1, Math.min(1, (dx * Math.sin(br) - dy * Math.cos(br)) / d))) < half + Math.asin(Math.min(1, 0.71 / N / d));
-    };
-    const steep = map.getPitch() > 45;
-    for(const [x, y] of index.tiles){
+    frustum.setFromProjectionMatrix(lastClip);
+    wide.setFromProjectionMatrix(widen.makeScale(1 / 1.3, 1 / 1.3, 1).multiply(lastClip));
+    wider.setFromProjectionMatrix(widen.makeScale(1 / 1.6, 1 / 1.6, 1).multiply(lastClip));
+    const inside = (f, x, y) => clipSeen ? f.intersectsBox(box.set(
+      b0.set((x / N - ox) / s - PAD, (oy - (y + 1) / N) / s - PAD, -20), b1.set(((x + 1) / N - ox) / s + PAD, (oy - y / N) / s + PAD, 350)))
+      : metresTo(x, y) < 1000;
+    for(const [x, y] of index.chunks){
       const k = x + '/' + y, d = metresTo(x, y), t = tiles.get(k);
-      if(t){ t.d = d; continue; }
-      const onScreen = steep ? inView(x, y) : (x + 1) / N > bx0 && x / N < bx1 && (y + 1) / N > by0 && y / N < by1;
-      if(d < FAR && onScreen) tiles.set(k, { x, y, d, state:'queued' });
-    }
-    for(const [k, t] of tiles){
-      if(t.d > FAR + 1500) drop(k, t);
-      else if(t.state === 'ready'){
-        showNear(t, t.d < NEAR);
-        inkOn(t);
-      }
+      if(d > FAR + 500 || !inside(wider, x, y)){ if(t) drop(k, t); continue; }
+      const seen = d < FAR && inside(frustum, x, y), soon = seen || d < FAR && inside(wide, x, y);
+      if(t?.state === 'queued' && !soon){ tiles.delete(k); continue; }      // not wanted any more before it was built
+      if(!t && !soon) continue;
+      const rank = seen ? d : d + 5000;                                    // what's on screen first
+      if(!t){ tiles.set(k, { x, y, d, rank, state:'queued' }); continue; }
+      t.d = d; t.rank = rank;
+      if(t.state === 'ready'){ showNear(t, t.d < NEAR); inkOn(t); }
     }
     pump();
     dropLandmarks(cx, cy);
@@ -134,7 +136,7 @@ export function cityLayer({ origin, onStatus = () => {}, onFrame = null, focus =
   }
   function inkOn(t){
     if(!t.ink || !inkAt.z) return;                              // not until the first frame has placed the eye
-    const N = 2 ** index.z, ex = ox + eye.x * s, ey = oy - eye.y * s;
+    const N = index.n, ex = ox + eye.x * s, ey = oy - eye.y * s;
     inkLod(t.ink, t.data.buildings.inkLen, Math.hypot(Math.max(t.x / N - ex, 0, ex - (t.x + 1) / N) / s, Math.max(t.y / N - ey, 0, ey - (t.y + 1) / N) / s, eye.z));
   }
   function landmarkInkOn(l){
@@ -189,6 +191,8 @@ export function cityLayer({ origin, onStatus = () => {}, onFrame = null, focus =
       if(next.ink){ if(keep) next.ink.material = keptInk; next.group.add(next.ink); landmarkInkOn(next); }
     }
     catch(err){ console.warn('landmark ink', next.slug, err); }
+    // as with the tiles, the GPU's copy is enough once it's there (but not the city's own tree shapes, which planted trees share)
+    next.group.traverse(o => { if(o.geometry && !o.userData.shared) for(const a of [...Object.values(o.geometry.attributes), o.geometry.index]) a?.onUpload?.(release); });
     scene.add(next.group);
     shadowsDirty = true;
     map.triggerRepaint();
@@ -216,10 +220,10 @@ export function cityLayer({ origin, onStatus = () => {}, onFrame = null, focus =
   function pump(){
     while(idle.length){
       let next = null;
-      for(const t of tiles.values()) if(t.state === 'queued' && (!next || t.d < next.d)) next = t;
+      for(const t of tiles.values()) if(t.state === 'queued' && (!next || t.rank < next.rank)) next = t;
       if(!next) return;
       next.state = 'loading';
-      idle.pop().postMessage({ id:next.x + '/' + next.y, x:next.x, y:next.y, z:index.z, q:index.q });
+      idle.pop().postMessage({ id:next.x + '/' + next.y, x:next.x >> 1, y:next.y >> 1, z:index.z, q:index.q, part:(next.x & 1) + 2 * (next.y & 1) });
     }
   }
 
@@ -240,11 +244,13 @@ export function cityLayer({ origin, onStatus = () => {}, onFrame = null, focus =
       g.setAttribute('aTint', new THREE.BufferAttribute(b.tint, 4, true));
       g.setIndex(new THREE.BufferAttribute(b.idx, 1));
       g.computeBoundingSphere();
+      for(const a of [...Object.values(g.attributes), g.index]) a.onUpload(release);
       t.mesh = new THREE.Mesh(g, buildingMaterial);
       t.mesh.castShadow = t.mesh.receiveShadow = true;
       scene.add(t.mesh);
       if(b.inkA.length){ t.ink = ink(b.inkA, b.inkF, g.boundingSphere); inkOn(t); scene.add(t.ink); }
     }
+    t.data = { ...data, buildings:{ inkLen:b.inkLen } };          // the GPU has the rest
     showNear(t, t.d < NEAR);
     shadowsDirty = true;
     map?.triggerRepaint();
@@ -384,6 +390,8 @@ export function cityLayer({ origin, onStatus = () => {}, onFrame = null, focus =
         for(const t of tiles.values()) if(t.state === 'ready') inkOn(t);
         marks.forEach(landmarkInkOn);
       }
+      lastClip.copy(m);
+      if(!clipSeen){ clipSeen = true; setTimeout(update); }      // now the view is known, keep what it sees
       onFrame?.({ scene, clip:m, toScene, map });
       renderer.resetState();
       renderer.setViewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
@@ -619,11 +627,13 @@ const inkMaterial = new THREE.ShaderMaterial({ uniforms:INK, vertexShader:INK_VE
 const keptInk = Object.assign(inkMaterial.clone(), { uniforms:{ ...INK, uKeep:KEEP } });   // ink that ignores the focus
 
 // A mesh of ink lines: a: [A, B] per edge (float32 x 6), f: [n1, w1, n2, w2] per edge (int8 x 8, see city-worker.js).
+// Once a tile's arrays are on the GPU the page needn't hold them too (a lost context reloads the page: see city-map.js).
+function release(){ this.array = null; }
 function ink(a, f, sphere){
   const g = new THREE.InstancedBufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute([0, -1, 0, 0, 1, 0, 1, -1, 0, 1, 1, 0], 3));
   g.setIndex([0, 2, 1, 1, 2, 3]);
-  const ia = new THREE.InstancedInterleavedBuffer(a, 6), fa = new THREE.InstancedInterleavedBuffer(f, 8);
+  const ia = new THREE.InstancedInterleavedBuffer(a, 6).onUpload(release), fa = new THREE.InstancedInterleavedBuffer(f, 8).onUpload(release);
   g.setAttribute('aA', new THREE.InterleavedBufferAttribute(ia, 3, 0));
   g.setAttribute('aB', new THREE.InterleavedBufferAttribute(ia, 3, 3));
   ['aN1', 'aN2'].forEach((k, i) => g.setAttribute(k, new THREE.InterleavedBufferAttribute(fa, 4, i * 4, true)));

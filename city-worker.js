@@ -1,4 +1,4 @@
-/* Turns one map tile (tiles/15/x/y.json, written by scripts/tiles.py) into typed arrays the
+/* Turns one map tile (tiles/15/x/y.json, written by scripts/tiles.py), or a quarter of one, into typed arrays the
    page can hand straight to the GPU, off the main thread so panning never stalls.
    Scene units are metres from the page's origin: x east, y north, z altitude above sea level. */
 import { ShapeUtils, Vector2 } from 'https://cdn.jsdelivr.net/npm/three@0.185.1/build/three.module.js';
@@ -16,7 +16,7 @@ const inFocus = (x, y) => { if(!FOCUS) return 1; const { data, w, h, x0, y1, res
 onmessage = async ({ data }) => {
   if(data.origin){ O = data.origin; FOCUS = data.focus; return; }
   if(data.hide){ HIDE = new Set(data.hide.map(Number)); return; }
-  const { id, x, y, z, q } = data;
+  const { id, x, y, z, q, part } = data;
   try{
     const [tile, elevation] = await Promise.all([
       fetch(`tiles/${z}/${x}/${y}.json`).then(r => { if(!r.ok) throw new Error('tile ' + r.status); return r.json(); }),
@@ -25,12 +25,19 @@ onmessage = async ({ data }) => {
     // tile-local integer -> mercator -> scene metres
     const merc = (u, v) => [(x + u / q) / N, (y + v / q) / N];
     const metres = (mx, my) => [(mx - O.ox) / O.s, (O.oy - my) / O.s];
-    const b = buildings(tile.b, merc, metres, elevation);
-    const t = trees(tile.t, merc, metres, elevation);
-    const st = statues(tile.s || [], merc, metres, elevation);
-    const g = ground(x, y, N, metres, elevation);
+    /* part 0-3: just one quarter of the tile (west/east, then north/south), so the page can keep less of
+       the city in memory. A building belongs to the quarter its first outline's middle is in. */
+    const qx = part & 1, qy = part >> 1, mine = (u, v) => (u >= q / 2) === !!qx && (v >= q / 2) === !!qy;
+    const middle = r => { let a = Infinity, b = -Infinity, c = Infinity, d = -Infinity;
+      for(let i = 0; i < r.length; i += 2){ a = Math.min(a, r[i]); b = Math.max(b, r[i]); c = Math.min(c, r[i + 1]); d = Math.max(d, r[i + 1]); }
+      return [(a + b) / 2, (c + d) / 2]; };
+    const list = part === undefined ? tile : { b:tile.b.filter(r => mine(...middle(r[4][0][1]))), t:tile.t.filter(r => mine(r[0], r[1])), s:(tile.s || []).filter(r => mine(r[0], r[1])) };
+    const b = buildings(list.b, merc, metres, elevation);
+    const t = trees(list.t, merc, metres, elevation);
+    const st = statues(list.s || [], merc, metres, elevation);
+    const g = part === undefined ? ground(x, y, 1, N, metres, elevation) : ground(x + qx / 2, y + qy / 2, 0.5, N, metres, elevation);
     const transfer = [b, ...Object.values(t), ...Object.values(st), g].flatMap(o => Object.values(o).map(a => a.buffer));
-    postMessage({ id, buildings:b, trees:t, statues:st, ground:g, counts:[tile.b.length, tile.t.length, (tile.s || []).length] }, transfer);
+    postMessage({ id, buildings:b, trees:t, statues:st, ground:g, counts:[list.b.length, list.t.length, (list.s || []).length] }, transfer);
   }catch(err){
     postMessage({ id, error:err.message });
   }
@@ -422,11 +429,11 @@ function statues(list, merc, metres, elevation){
 }
 
 /* ------------------------------------------------------------ GROUND SHADOWS */
-// A 10 m grid over the tile's terrain, lifted a little, that only shows the shadows falling on it.
-function ground(x, y, N, metres, elevation){
-  const n = 93, pos = new Float32Array((n + 1) * (n + 1) * 3), idx = new Uint16Array(n * n * 6);
+// A 10 m grid over the tile's terrain (or the span of it from x, y, in tiles), lifted a little, that only shows the shadows falling on it.
+function ground(x, y, span, N, metres, elevation){
+  const n = Math.round(93 * span), pos = new Float32Array((n + 1) * (n + 1) * 3), idx = new Uint16Array(n * n * 6);
   for(let j = 0; j <= n; j++) for(let i = 0; i <= n; i++){
-    const mx = (x + i / n) / N, my = (y + j / n) / N, [px, py] = metres(mx, my);
+    const mx = (x + span * i / n) / N, my = (y + span * j / n) / N, [px, py] = metres(mx, my);
     pos.set([px, py, elevation(mx, my) + 1.5], (j * (n + 1) + i) * 3);
   }
   let k = 0;
