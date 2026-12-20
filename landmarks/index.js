@@ -9,7 +9,7 @@ const SLUGS = [
   'met-museum', 'amnh', 'guggenheim',
   'chrysler', 'woolworth', '30-rock', 'grand-central', 'metlife', 'seagram', 'un-secretariat',
   'hearst-tower', 'dakota', '8-spruce', '56-leonard', '33-thomas', 'nypl', 'municipal-building',
-  'hudson-yards', 'oculus', '911-memorial', 'little-island', 'times-square',
+  'hudson-yards', 'oculus', '911-memorial', 'little-island', 'times-square', 'washington-square',
   'brooklyn-bridge', 'manhattan-bridge', 'williamsburg-bridge', 'queensboro-bridge', 'george-washington-bridge', 'rfk-hell-gate', 'high-bridge'];
 
 export async function loadLandmarks(){

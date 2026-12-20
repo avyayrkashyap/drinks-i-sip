@@ -9,13 +9,14 @@ const PARK_GREENS = ['#4f6b2c', '#5a7633', '#466229', '#62803a', '#3f5b2a', '#6b
 
 let O;   // { ox, oy, s }: the page's origin in mercator units, and mercator units per metre
 let HIDE = new Set();   // BINs that hand-built landmarks (landmarks/) draw instead
+let CLEAR = [];         // and [x, y, r]: no statues within r metres of x, y (the landmark has its own)
 let FOCUS = null;       // city.js's focus mask, if any: { data, w, h, x0, y1, res }, 0-255 in focus
 const inFocus = (x, y) => { if(!FOCUS) return 1; const { data, w, h, x0, y1, res } = FOCUS, i = (x - x0) / res | 0, j = (y1 - y) / res | 0;
   return i >= 0 && j >= 0 && i < w && j < h ? data[j * w + i] / 255 : 0; };
 
 onmessage = async ({ data }) => {
   if(data.origin){ O = data.origin; FOCUS = data.focus; return; }
-  if(data.hide){ HIDE = new Set(data.hide.map(Number)); return; }
+  if(data.hide){ HIDE = new Set(data.hide.map(Number)); CLEAR = data.clear || []; return; }
   const { id, x, y, z, q, part } = data;
   try{
     const [tile, elevation] = await Promise.all([
@@ -416,6 +417,7 @@ function statues(list, merc, metres, elevation){
   const add = (key, m, c) => { (groups[key] ||= { mat:[], col:[] }).mat.push(...m); groups[key].col.push(...c); };
   for(const [u, v, kind, fh, ph, pw, pd, fm, pm] of list){
     const [mx, my] = merc(u, v), [px, py] = metres(mx, my), z = elevation(mx, my);
+    if(CLEAR.some(([x, y, r]) => (px - x) ** 2 + (py - y) ** 2 < r * r)) continue;
     const name = STATUE_KINDS[kind];
     const a = name === 'bethesda' ? Math.PI : (Math.abs(Math.sin(u * 3.7 + v * 1.3) * 43758.5453) % 1) * Math.PI * 2;
     const c = Math.cos(a), s = Math.sin(a);

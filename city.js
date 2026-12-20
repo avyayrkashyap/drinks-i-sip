@@ -83,7 +83,8 @@ export function cityLayer({ origin, onStatus = () => {}, onFrame = null, focus =
   // The workers learn which buildings the landmarks replace before they're sent any tile.
   Promise.all([fetch('tiles/index.json').then(r => r.json()), loadLandmarks()]).then(([j, list]) => {
     const hide = list.flatMap(l => l.hide?.bins || []);
-    for(const w of workers) w.postMessage({ hide });
+    const clear = list.flatMap(l => l.hide?.statues ? [[...toScene(l.lng, l.lat), l.hide.statues]] : []);   // statues it carves itself
+    for(const w of workers) w.postMessage({ hide, clear });
     marks = list.map(l => { const [mx, my] = mercator(l.lng, l.lat); return { ...l, x:(mx - ox) / s, y:(oy - my) / s, group:null }; });
     j.n = 2 ** (j.z + 1);                                       // quarters of each tile: one zoom finer
     j.chunks = j.tiles.flatMap(([x, y]) => [0, 1, 2, 3].map(p => [2 * x + (p & 1), 2 * y + (p >> 1)]));
