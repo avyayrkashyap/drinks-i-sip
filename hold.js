@@ -114,7 +114,7 @@ export async function holdCup({ camera, cup, preview }){
   const ndc = new THREE.Vector2(), hit = new THREE.Vector3(), aim = new THREE.Vector3();
   const grabHand = new THREE.Quaternion(), grabCup = new THREE.Quaternion();   // both as at the grab
   const pivot = new THREE.Vector3();            // where on the cup it's held, from its base, turned back to as at the grab
-  const look = new THREE.Vector3(), at = new THREE.Vector3(), q = new THREE.Quaternion();
+  const look = new THREE.Vector3(), at = new THREE.Vector3(), tips = new THREE.Vector3(), q = new THREE.Quaternion();
   let held = false, grabSpan = 0, grabScale = 1, grabDepth = 1;
   let piece = null;                             // what's in the hand: the cup, or one cup of a flight
 
@@ -176,7 +176,9 @@ export async function holdCup({ camera, cup, preview }){
     const parts = partsOf(group);
     if(held && (across > SLIP || across < DROP)) held = false;
     else if(!held && on){
-      const p = parts.find(p => side(p, t) * side(p, i) === -1);   // a tip on each side
+      /* a tip on each side; of a flight's cups, the one whose middle is nearest between them */
+      const near = p => p.getWorldPosition(at).project(camera).distanceTo(tips.set(g.x, g.y, at.z));
+      const p = parts.filter(p => side(p, t) * side(p, i) === -1).sort((a, b) => near(a) - near(b))[0];
       if(p){
         held = true;
         piece = p;

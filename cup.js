@@ -510,12 +510,11 @@ function scallops(w, d, inset = 0, lobes = 12){
    time while the board stays where it is. */
 function buildFlight(v, cfg){
   const { of, n, k, board, shades = [] } = v.flight;
-  /* set down in two rows, the first cup in front of the rest, as a flight is put on the counter:
-     compact enough to stay big where it's drawn small, with fat ink lines (the city, the tray) */
-  const pitch = (outerRadiusAt(VESSELS[of].profile, VESSELS[of].h * .5) * 2 + .06) * k;
-  const back = n - 1, row = pitch * .8;
-  const spot = i => i ? [(i - 1 - (back - 1) / 2) * pitch, -row / 2] : [0, row / 2];
-  const w = Math.max(back, 1) * pitch + .22, d = row + pitch + .2, lip = .03;
+  /* in one row with a gap between each, so a hand can take any one of them by its sides
+     without the next cup getting in the way */
+  const pitch = (outerRadiusAt(VESSELS[of].profile, VESSELS[of].h * .5) * 2 + .1) * k;
+  const spot = i => [(i - (n - 1) / 2) * pitch, 0];
+  const w = n * pitch + .16, d = pitch + .18, lip = .03;
   const group = new THREE.Group();
   const slab = (shape, depth) => {
     const g = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled:true, bevelThickness:.012, bevelSize:.012, bevelSegments:2, curveSegments:4 });
