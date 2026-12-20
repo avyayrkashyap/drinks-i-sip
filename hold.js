@@ -76,7 +76,9 @@ function handTurn(hand){
    part of the frame shows there (object-fit: cover may crop it) is what
    maps onto the stage, so the fingers line up with the cup. Throws
    if the camera is refused. `cup()` returns the current { group, h } —
-   the page may swap cups while you hold one. Call update() once per
+   the page may swap cups while you hold one. A group with userData.parts
+   (a flight, cup.js) is picked up a cup at a time: whichever one the
+   fingers span comes away, and the board and the rest stay put. Call update() once per
    frame: it returns { state, spread, over } — state is 'none' (no hand),
    'far' (a hand, not holding) or 'close' (holding); spread runs from 0
    with the fingertips touching to 1 wide open; over is whether a held
@@ -111,9 +113,13 @@ export async function holdCup({ camera, cup, preview }){
   const ray = new THREE.Raycaster(), plane = new THREE.Plane();
   const ndc = new THREE.Vector2(), hit = new THREE.Vector3(), aim = new THREE.Vector3();
   const grabHand = new THREE.Quaternion(), grabCup = new THREE.Quaternion();   // both as at the grab
-  const pivot = new THREE.Vector3();            // where on the cup it's held, in the cup's own space
-  const look = new THREE.Vector3();
+  const pivot = new THREE.Vector3();            // where on the cup it's held, from its base, turned back to as at the grab
+  const look = new THREE.Vector3(), at = new THREE.Vector3(), q = new THREE.Quaternion();
   let held = false, grabSpan = 0, grabScale = 1, grabDepth = 1;
+  let piece = null;                             // what's in the hand: the cup, or one cup of a flight
+
+  const partsOf = group => group.userData.parts || [group];
+  const homeOf  = p => p.userData.home || at.set(0, 0, 0);   // a lone cup's home is the origin
 
   /* where the preview shows a keypoint, as stage NDC — through the crop
      the preview's object-fit: cover makes of the frame */
@@ -167,25 +173,40 @@ export async function holdCup({ camera, cup, preview }){
     const on = ray.ray.intersectPlane(plane, hit);
 
     const across = span / nearer / grabSpan;   // the fingers' gap against the grab's, allowing for a nearer hand looking wider
+    const parts = partsOf(group);
     if(held && (across > SLIP || across < DROP)) held = false;
-    else if(!held && on && side(group, t) * side(group, i) === -1){   // a tip on each side
-      held = true;
-      grabSpan = span;
-      grabScale = handScale(hand);
-      grabDepth = home;
-      group.updateMatrixWorld();
-      pivot.copy(group.worldToLocal(hit.clone()));
-      grabHand.copy(handTurn(hand));
-      grabCup.copy(group.quaternion);
+    else if(!held && on){
+      const p = parts.find(p => side(p, t) * side(p, i) === -1);   // a tip on each side
+      if(p){
+        held = true;
+        piece = p;
+        grabSpan = span;
+        grabScale = handScale(hand);
+        grabDepth = home;
+        p.updateMatrixWorld();
+        p.getWorldQuaternion(grabCup);
+        pivot.copy(hit).sub(p.getWorldPosition(at)).applyQuaternion(q.copy(grabCup).invert());
+        grabHand.copy(handTurn(hand));
+      }
     }
 
     /* where the cup wants to be: home, or turned with the hand and hung
-       from where it was taken (so it pivots there, not at its base) */
+       from where it was taken (so it pivots there, not at its base). Worked
+       out in the world, then into the cup's parent, which for a flight is
+       the board. Every other part eases home. */
     const turn = held ? turnSinceGrab(hand).multiply(grabCup) : new THREE.Quaternion();
-    aim.set(0, 0, 0);
-    if(held && on) aim.copy(hit).sub(pivot.clone().applyQuaternion(turn));
-    group.position.lerp(aim, EASE);              // smooths the model's jitter too
-    group.quaternion.slerp(turn, EASE);
+    for(const p of parts){
+      if(held && on && p === piece){
+        aim.copy(hit).sub(pivot.clone().applyQuaternion(turn));
+        if(p.parent) p.parent.worldToLocal(aim);
+        p.parent?.getWorldQuaternion(q).invert() ?? q.identity();
+        p.position.lerp(aim, EASE);              // smooths the model's jitter too
+        p.quaternion.slerp(q.multiply(turn), EASE);
+      } else {
+        p.position.lerp(homeOf(p), EASE);
+        p.quaternion.slerp(q.identity(), EASE);
+      }
+    }
   }
 
   /* glassy tips: blue while they hold the cup, red until then */
@@ -218,15 +239,17 @@ export async function holdCup({ camera, cup, preview }){
       hold();
       drawDots();
       const spread = Math.min(Math.max((gripGap(hands[0]) - TOUCH) / (WIDE - TOUCH), 0), 1);
-      return { state: held ? 'close' : 'far', spread, over: held && cup().group.position.length() < HOME };
+      return { state: held ? 'close' : 'far', spread, over: held && piece.position.distanceTo(homeOf(piece)) < HOME };
     },
     stop(){
       model.detectStop();
       stream.getTracks().forEach(t => t.stop());
       video.remove(); dots.remove();
       const { group } = cup();
-      group.position.set(0, 0, 0);
-      group.quaternion.identity();
+      for(const p of [group, ...partsOf(group)]){
+        p.position.copy(homeOf(p));
+        p.quaternion.identity();
+      }
     }
   };
 }

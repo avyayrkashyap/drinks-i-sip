@@ -73,8 +73,35 @@ export const VESSELS = {
       new THREE.Vector2(0.31, 0.90),  new THREE.Vector2(0.14, 0.72),
       new THREE.Vector2(0.03, 0.62),  new THREE.Vector2(0.001, 0.60)
     ]
+  },
+  'Cacao cup': {
+    note: 'squat handleless matte stoneware, rounded heel — ÓOL', h: .86, fill: .8, label: 'none', shell: 'stoneware',
+    profile: hollow({ h:.86, wall:.06, r: t => .44 - .07 * Math.max(1 - t / .12, 0) ** 2 })
+  },
+  'Cappuccino cup': {
+    note: 'Italian bar porcelain: a round bowl on a foot, small handle, saucer in the same outline — Bar Pisellino',
+    h: .62, fill: .8, handle: true, handleR: .15, label: 'patch',
+    profile: [                                                                    // the saucer, out and back…
+      new THREE.Vector2(0.001, 0), new THREE.Vector2(.28, 0),   new THREE.Vector2(.30, .02),
+      new THREE.Vector2(.55, .05), new THREE.Vector2(.66, .085), new THREE.Vector2(.68, .095),
+      new THREE.Vector2(.665, .10), new THREE.Vector2(.55, .075), new THREE.Vector2(.30, .06),
+      ...hollow({ h:.56, wall:.03, r: t => .2 + .28 * (1 - (1 - t) ** 2.2) })      // …then the cup stands in it
+        .slice(1).map(p => new THREE.Vector2(p.x, p.y + .06))
+    ]
   }
 };
+
+/* A flight: small cups on a scalloped oak board, built as one cup so every page that draws
+   cups (and the configurator) takes it with no changes. Its profile is one of the small cups,
+   lifted onto the board, for the configurator's Profile line. */
+{
+  const of = 'Cacao cup', k = .55, board = .09, t = VESSELS[of];
+  VESSELS['Cacao flight'] = {
+    note: 'three cacao cups on a scalloped oak board — ÓOL', h: t.h * k + board, fill: t.fill, label: 'none',
+    flight: { of, n: 3, k, board },
+    profile: t.profile.map(p => new THREE.Vector2(p.x * k, p.y * k + board))
+  };
+}
 
 /* ── marshmallows ─────────────────────────────────────────────────────
    Round ones are lathes. Shaped ones are ExtrudeGeometry with a bevel,
@@ -279,7 +306,9 @@ ceramic.onBeforeCompile = reflectOnly;
 export const MATERIALS = {
   paper:   new THREE.MeshStandardMaterial({ color:0xf2f2f2, roughness:.92, side:THREE.DoubleSide }),
   ceramic,
-  glass:   new THREE.MeshPhysicalMaterial({ color:0xffffff, roughness:.02, transmission:1, thickness:.05, ior:1.5,
+  stoneware: new THREE.MeshStandardMaterial({ color:0x1d1b1a, roughness:.9, side:THREE.DoubleSide }),
+  wood:    new THREE.MeshStandardMaterial({ color:0xc99c6e, roughness:.75 }),   // pale oak
+  glass:  new THREE.MeshPhysicalMaterial({ color:0xffffff, roughness:.02, transmission:1, thickness:.05, ior:1.5,
                                             attenuationColor:0xdcefe6, attenuationDistance:.8,
                                             envMapIntensity:.6, transparent:true, side:THREE.DoubleSide }),
   cocoa:   makeLiquid(true),
@@ -422,12 +451,14 @@ const LOD = {
 export function buildCup(cfg = {}){
   const c = { ...DEFAULT_CUP, ...cfg };
   const v = VESSELS[c.vessel] || VESSELS['Paper cup'];
+  if(v.flight) return buildFlight(v, cfg);
   const q = LOD[cfg.lod] || LOD.full;
   const group = new THREE.Group();
 
   const shell = !q.extras
     ? tintedShell(cfg.tint || '#f2f2f2')
     : finishFor(v, c) === 'glass' ? MATERIALS.glass
+    : v.shell ? MATERIALS[v.shell]
     : v.paper ? MATERIALS.paper : MATERIALS.ceramic;
 
   const profile = decimate(v.profile, q.step);
@@ -452,6 +483,68 @@ export function buildCup(cfg = {}){
     n: new THREE.Vector3(0, 1, 0), v: new THREE.Vector3(.9, 0, .4),
     vel: new THREE.Vector3(), p: null, q: new THREE.Quaternion(), t: 0, maxSlope, mat: cocoa
   };
+  return group;
+}
+
+/* The board's outline: a rounded rectangle (a superellipse) whose edge rolls in soft scallops,
+   as ÓOL's does. `inset` pulls it in evenly, for the hollow inside the raised lip. */
+function scallops(w, d, inset = 0){
+  const N = 240, pts = [], len = [0];
+  for(let i = 0; i < N; i++){
+    const a = i / N * Math.PI * 2, c = Math.cos(a), sn = Math.sin(a);
+    pts.push(new THREE.Vector2(Math.sign(c) * Math.abs(c) ** .3 * w / 2, Math.sign(sn) * Math.abs(sn) ** .3 * d / 2));
+    if(i) len.push(len[i - 1] + pts[i].distanceTo(pts[i - 1]));
+  }
+  const L = len[N - 1] + pts[0].distanceTo(pts[N - 1]), lobes = 18;   // spaced by length, so corners don't bunch them
+  const s = new THREE.Shape();
+  pts.forEach((p, i) => {
+    const a = pts[(i + N - 1) % N], b = pts[(i + 1) % N];
+    const nx = b.y - a.y, ny = a.x - b.x, nl = Math.hypot(nx, ny);   // outward normal (the loop runs anticlockwise)
+    const bump = .02 * Math.cos(len[i] / L * lobes * Math.PI * 2) - inset;
+    s[i ? 'lineTo' : 'moveTo'](p.x + nx / nl * bump, p.y + ny / nl * bump);
+  });
+  return s;
+}
+
+/* The cups are `parts`: sloshCup moves each by its own pose, and hold.js picks them up one at a
+   time while the board stays where it is. */
+function buildFlight(v, cfg){
+  const { of, n, k, board } = v.flight;
+  const pitch = (outerRadiusAt(VESSELS[of].profile, VESSELS[of].h * .5) * 2 + .1) * k;
+  const w = n * pitch + .2, d = pitch + .22, lip = .03;
+  const group = new THREE.Group();
+  const slab = (shape, depth) => {
+    const g = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled:true, bevelThickness:.012, bevelSize:.012, bevelSegments:2, curveSegments:4 });
+    g.rotateX(-Math.PI / 2);
+    return new THREE.Mesh(g, MATERIALS.wood);
+  };
+  const plank = slab(scallops(w, d), board - lip);
+  const rim = scallops(w, d);
+  rim.holes.push(new THREE.Path(scallops(w, d, .06).getPoints().reverse()));
+  const ring = slab(rim, lip);
+  ring.position.y = board - lip;
+  group.add(plank, ring);
+  const base = cfg.liquidMaterial || MATERIALS.cocoa;
+  const parts = Array.from({ length: n }, (_, i) => {
+    /* each cup its own drink, so a cup picked up sloshes on its own; the colour is shared,
+       so the configurator's sliders still pour all of them at once */
+    let mat = base;
+    if(i && cfg.lod !== 'map'){
+      mat = makeLiquid(base.isMeshPhysicalMaterial);
+      mat.userData.uOklch = base.userData.uOklch;
+      mat.userData.uDepth = base.userData.uDepth;
+      mat.envMap = base.envMap;
+    }
+    const cup = buildCup({ ...cfg, vessel: of, liquidMaterial: mat });
+    cup.scale.setScalar(k);
+    cup.position.set((i - (n - 1) / 2) * pitch, board - lip, i % 2 ? -.04 : .04);   // a loose row, as they're set down
+    cup.userData.home = cup.position.clone();   // hold.js puts it back here
+    group.add(cup);
+    return cup;
+  });
+  const u = parts[0].userData;
+  group.userData = { vessel:v, cfg:{ ...DEFAULT_CUP, ...cfg }, body:plank, liquid:u.liquid, parts,
+                     mallows:parts.flatMap(c => c.userData.mallows), fillY:board + u.fillY * k, inner:u.inner * k };
   return group;
 }
 
@@ -522,6 +615,7 @@ const _a = new THREE.Vector3(), _t = new THREE.Vector3(), _dq = new THREE.Quater
 const _none = new THREE.Quaternion();
 
 export function sloshCup(group, dt, camera){
+  if(group?.userData.parts){ for(const p of group.userData.parts) sloshCup(p, dt, camera); return; }
   const s = group && group.userData.slosh;
   if(!s || !(dt > 0)) return;
   dt = Math.min(dt, .05);
@@ -653,31 +747,34 @@ function addLabel(group, v, tex, facing, cfg){
    arc is rotated by -ARC/2 to point its opening at the mug; without
    that, the near side of the ring sweeps through the inside. */
 function addHandle(group, v, shell, q = { seg: 44, extras: true }){
-  const ARC = Math.PI * 1.2, R = .22, TUBE = .042, EMBED = .008;
+  const ARC = Math.PI * 1.2, R = v.handleR || .22, TUBE = R * .19, EMBED = .008;
   const cy   = v.h * .54;
   const span = R * Math.sin(ARC / 2);
 
-  /* widest the wall gets anywhere the handle touches it */
-  const wall = Math.max(
-    outerRadiusAt(v.profile, cy - span),
-    outerRadiusAt(v.profile, cy),
-    outerRadiusAt(v.profile, cy + span)
-  );
+  /* The two ends sit on the wall where they meet it, and the handle leans to match: upright
+     on a straight mug, tipped out at the top on a bowl that curves in towards its foot. The
+     middle is pushed out too if the wall bulges past the line between the ends. */
+  const lo = outerRadiusAt(v.profile, cy - span), hi = outerRadiusAt(v.profile, cy + span);
+  const lean = Math.atan2(hi - lo, 2 * span);
+  const bulge = Math.max(outerRadiusAt(v.profile, cy) - (lo + hi) / 2, 0);
+  const out = new THREE.Vector2(Math.cos(lean), -Math.sin(lean));          // off the wall, square to it
+  const mid = new THREE.Vector2((lo + hi) / 2 - EMBED + bulge, cy);
 
   /* cos(ARC/2) is negative, so this pushes the ring clear of the cup */
-  const cx = wall - EMBED - R * Math.cos(ARC / 2);
+  const c = mid.clone().addScaledVector(out, -R * Math.cos(ARC / 2));
 
   const handle = new THREE.Mesh(
     new THREE.TorusGeometry(R, TUBE, q.extras ? 14 : 6, q.extras ? 44 : 14, ARC), shell);
-  handle.position.set(cx, cy, 0);
-  handle.rotation.z = -ARC / 2;
+  handle.position.set(c.x, c.y, 0);
+  handle.rotation.z = -ARC / 2 - lean;
   group.add(handle);
 
   /* caps, so the open ends of the tube never show */
   if(!q.extras) return;
   for(const sign of [-1, 1]){
+    const a = sign * ARC / 2 - lean;
     const cap = new THREE.Mesh(new THREE.SphereGeometry(TUBE, 16, 12), shell);
-    cap.position.set(cx + R * Math.cos(ARC / 2), cy + sign * span, 0);
+    cap.position.set(c.x + R * Math.cos(a), c.y + R * Math.sin(a), 0);
     group.add(cap);
   }
 }

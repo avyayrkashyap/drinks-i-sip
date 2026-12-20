@@ -24,6 +24,13 @@ const CUPS = {
   "The Cocoa Store": { vessel:"Paper cup", mallow:"None", count:0, l:0.405, c:0.051, h:47 },
   "United Chocolate Works": { vessel:"Paper cup", mallow:"Sphere", count:9, size:1.6, l:0.485, c:0.07, h:47 },
   "Venchi NoMad": { vessel:"Paper cup", mallow:"None", count:0, l:0.34, c:0.056, h:47 },
+  "Bar Pisellino": { vessel:"Cappuccino cup", mallow:"Cylinder", count:14, size:2.2, l:0.35, c:0.08, h:45 },
+  "Hani's Bakery": { vessel:"Paper cup", mallow:"Pillow", count:4, size:2.1, l:0.325, c:0.09, h:47 },
+  "L.A. Burdick": { vessel:"Paper cup", mallow:"None", count:0, l:0.39, c:0.072, h:47 },
+  "NY Bakery & Desserts": { vessel:"Paper cup", mallow:"None", count:0, l:0.5, c:0.072, h:47 },
+  "Óol": { vessel:"Cacao flight", mallow:"None", count:0, l:0.56, c:0.07, h:50 },
+  "Rivareno": { vessel:"Paper cup", mallow:"Pillow", count:2, size:2.2, l:0.345, c:0.094, h:47 },
+  "Wafels & Dinges": { vessel:"Paper cup", mallow:"None", count:0, l:0.48, c:0.078, h:34 },
 };
 
 PLACES.forEach(p => { if (CUPS[p.place]) p.cup = CUPS[p.place]; });

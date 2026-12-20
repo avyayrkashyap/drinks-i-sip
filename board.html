@@ -620,6 +620,7 @@ function setReadout(p){
   const bits = ['Hot chocolate', p.address];
   if(p.height) bits.push(`${Math.round(p.height)} m`);
   bits.push(p.visits > 1 ? `${p.visits} visits` : '1 visit');
+  if(p.flight) bits.push(p.flight.map(([n, s]) => `${n} ${s.toFixed(1)}`).join(' · '));
   const el = document.getElementById('readout');
   el.innerHTML = bits.map(b => `<span>${b}</span>`).join('')
     + (p.closed ? '<span class="shut">Now closed</span>' : '');

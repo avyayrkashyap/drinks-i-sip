@@ -658,7 +658,8 @@ $('burst-shape').setAttribute('points', Array.from({ length:26 }, (_, i) => {
 
 const esc = t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;');
 const facts = p => chip(`${p.visits} visit${p.visits > 1 ? 's' : ''}`) + (p.price ? chip(`$${p.price.toFixed(2)}`) : '') +
-  chip(`in a ${cfgOf(p).vessel.toLowerCase()}`);
+  chip(`in a ${cfgOf(p).vessel.toLowerCase()}`) +
+  (p.flight || []).map(([n, s]) => chip(`${n} · ${fmtScore(s)}`)).join('');
 
 function fillCard(c){
   shown = c.k;

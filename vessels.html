@@ -388,7 +388,7 @@ function paintControls(){
   document.querySelectorAll('#finishes .chip').forEach(b =>
     b.setAttribute('aria-pressed', b.dataset.v === (c.finish || 'auto')));
   document.getElementById('finish-note').textContent =
-    `auto = ${VESSELS[c.vessel].glass ? 'clear' : 'white'}`;
+    `auto = ${VESSELS[c.vessel].glass ? 'clear' : VESSELS[c.vessel].shell || VESSELS[c.vessel].flight ? 'black' : 'white'}`;
 
   document.querySelectorAll('#labels .chip').forEach(b =>
     b.setAttribute('aria-pressed', b.dataset.v === (c.label || 'auto')));
