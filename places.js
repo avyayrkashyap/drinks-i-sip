@@ -7,6 +7,7 @@
      count   0–14        size  0.5–2.0        tilt  degrees, count 1 only
 
    hood — one of HOODS below; the tray filters by it.
+   card — optional, art for the city card in place of the sleeve, for a cup whose sleeve has no name on it.
    flight — optional, [[name, score], …] when one visit was a tasting of several; score is their mean.
 */
 const HOODS = ['FiDi & Tribeca', 'SoHo & NoHo', 'Chelsea & West Village', 'East Village & LES', 'Flatiron & Gramercy',
@@ -36,11 +37,11 @@ const PLACES = [
   { place:"United Chocolate Works",   address:"41 W 40th St", hood:"Midtown",             lat:40.7538162, lng:-73.9843175, visits:1 , sleeve:"united-chocolate-works", tint:"#122440", score:3.33},
   { place:"Venchi NoMad",             address:"1178 Broadway", hood:"Flatiron & Gramercy",            lat:40.7453494, lng:-73.9885661, visits:1 , sleeve:"venchi", score:7},
   { place:"Bar Pisellino",            address:"52 Grove St", hood:"Chelsea & West Village",   lat:40.7329561, lng:-74.0035770, visits:1 , sleeve:"bar-pisellino", tint:"#523826", score:6.83, price:11.00},
-  { place:"Davey's Ice Cream",        address:"Moynihan Train Hall, 421 8th Ave", hood:"Midtown", lat:40.7506445, lng:-73.9949911, visits:1 , sleeve:"daveys", tint:"#1f4e9c", score:6.33, price:7.50},
+  { place:"Davey's Ice Cream",        address:"Moynihan Train Hall, 421 8th Ave", hood:"Midtown", lat:40.7506445, lng:-73.9949911, visits:1 , sleeve:"daveys", card:"daveys-card", tint:"#1f4e9c", score:6.33, price:7.50},
   { place:"Hani's Bakery",            address:"67 Cooper Square", hood:"East Village & LES",  lat:40.7291237, lng:-73.9899774, visits:1 , sleeve:"hanis-bakery", tint:"#ddae38", score:9.17, price:8.50},
   { place:"L.A. Burdick",             address:"156 Prince St", hood:"SoHo & NoHo",            lat:40.7257949, lng:-74.0013325, visits:1 , sleeve:"la-burdick", tint:"#3a2317", score:7, price:8.00},
   { place:"NY Bakery & Desserts",     address:"512 7th Ave", hood:"Midtown",                  lat:40.7532725, lng:-73.9892101, visits:1 , sleeve:"ny-bakery-and-desserts", tint:"#111111", score:5.67, price:5.00},
-  { place:"Óol",                      address:"178 Spring St", hood:"SoHo & NoHo",            lat:40.7246846, lng:-74.0025418, visits:1 , tint:"#1d1b1a", score:7.56, price:5.00,
+  { place:"Óol",                      address:"178 Spring St", hood:"SoHo & NoHo",            lat:40.7246846, lng:-74.0025418, visits:1 , sleeve:"ool", tint:"#26231f", score:7.56, price:5.00,
     flight:[["Ecuador 70%", 6.33], ["Colombia 87%", 8.33], ["Belize 90%", 8]]},
   { place:"Rivareno",                 address:"195 Spring St", hood:"SoHo & NoHo",            lat:40.7252869, lng:-74.0032279, visits:1 , sleeve:"rivareno", tint:"#a8433d", score:7.33, price:11.50},
   { place:"Wafels & Dinges",          address:"Bryant Park", hood:"Midtown",                  lat:40.7536000, lng:-73.9842000, visits:1 , sleeve:"wafels-and-dinges", tint:"#f29a1f", score:6, price:8.50}

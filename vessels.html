@@ -265,9 +265,9 @@ function render(){
   const azimuth = Math.atan2(camera.position.x - controls.target.x,
                              camera.position.z - controls.target.z);
 
+  setLiquid(c);                             // first: a flight shades its other cups from this colour
   cup = buildCup({ ...c, labelTexture: sleeveTexture(place && place.sleeve), facing: azimuth });
   scene.add(cup);
-  setLiquid(c);
 
   const v = VESSELS[c.vessel];
   profileLine = new THREE.Line(

@@ -271,7 +271,7 @@ for(const sc of [rowScene, holdScene]){
 }
 /* The row's camera looks straight at a plane where one unit is UNIT pixels, so a screen
    position maps straight onto it; the cups lean back a little to show their drink. */
-const UNIT = 60, FOV = 20, LEAN = .3, ROLL = new THREE.Quaternion(), FRONT = new THREE.Vector3(0, 0, 1);
+const UNIT = 60, WIDEST = 1.35, FOV = 20, LEAN = .3, ROLL = new THREE.Quaternion(), FRONT = new THREE.Vector3(0, 0, 1);
 const rowCam = new THREE.PerspectiveCamera(FOV, 1, .1, 2000);
 const holdCam = new THREE.PerspectiveCamera(38, 1, .1, 100);
 const DIR = new THREE.Vector3(0, .5, .87).normalize();   // the hold camera sits in front of and above the cup
@@ -369,8 +369,12 @@ function dress(c, label = null){
   }
   const cup = buildCup({ ...cfg, labelTexture:label, liquidMaterial:c.mat });   // its base at its origin, label facing +z
   comic(cup);
-  c.wr = new THREE.Box3().setFromObject(cup).getSize(new THREE.Vector3()).x / c.h;   // its width, over its height
-  cup.position.y = -c.h / 2;
+  /* its width over its height; a wide one (a flight on its board, a cup on a saucer) is drawn smaller,
+     c.fit times, so it's never wider than WIDEST cups are tall and keeps to its slot and its neighbours */
+  const wr = new THREE.Box3().setFromObject(cup).getSize(new THREE.Vector3()).x / c.h;
+  c.fit = Math.max(1, wr / WIDEST);
+  c.wr = wr / c.fit;
+  cup.position.y = -c.h * c.fit / 2;       // its base where a full-size cup's would be, on the coaster
   if(c.cup){ c.g.remove(c.cup); c.cup.traverse(o => o.geometry?.dispose()); }
   c.cup = cup;
   c.g.add(cup);
@@ -454,7 +458,7 @@ function layout(dt){
     c.g.visible = c.size > .5 && c.sx > -c.size && c.sx < W + c.size && c.sy > -c.size && c.sy < H + c.size;
     const k = (D + dz) / D, x = (c.sx - W / 2) / UNIT, y = (H / 2 - c.sy) / UNIT;   // pushed back, and grown to look the same
     c.g.position.set(x * k, y * k, -dz);
-    c.g.scale.setScalar(c.size / UNIT / c.h * k);
+    c.g.scale.setScalar(c.size / UNIT / (c.h * c.fit) * k);
     c.g.rotation.set(c.tilt, Math.atan2(-x, D), 0);   // label toward the camera, top tipped to it
     if(c.roll) c.g.quaternion.premultiply(ROLL.setFromAxisAngle(FRONT, c.roll));   // turned in the screen's plane
   }
@@ -669,7 +673,8 @@ function fillCard(c){
   $('caption').textContent = p.address;
   $('name').textContent = p.place;
   $('addr').textContent = `Stop ${c.k + 1} of ${N} along the island`;
-  $('sleeve').style.backgroundImage = p.sleeve ? `url("assets/hot-chocolates/${p.sleeve}.png")` : '';
+  const art = p.card || p.sleeve;           // a card of its own when the sleeve doesn't carry the name
+  $('sleeve').style.backgroundImage = art ? `url("assets/hot-chocolates/${art}.png")` : '';
   $('rating').textContent = `Rated ${fmtScore(p.score)} out of 10`;
   $('facts').innerHTML = facts(p);
   $('pow').textContent = say(p.score);
@@ -940,7 +945,7 @@ function pickUp(){
   holdScene.add(c.cup);                     // out of the row
   c.cup.scale.setScalar(1);
   c.cup.quaternion.identity();
-  c.cup.position.copy(poseAt(c.sx, c.sy, c.size, c.h));
+  c.cup.position.copy(poseAt(c.sx, c.sy + c.size * (1 - 1 / c.fit) / 2, c.size / c.fit, c.h));
   fly(c.cup.position.clone(), new THREE.Vector3(), 1200, .25, null);
   document.body.classList.add('holding');
   bar.hidden = false;
@@ -963,8 +968,8 @@ function putBack(){
   c.cup.position.copy(at); c.cup.quaternion.copy(turn);
   document.body.classList.remove('live', 'holding');
   bar.hidden = true;
-  fly(at, poseAt(c.sx, c.sy, c.size, c.h), 1000, .15, () => {
-    c.cup.position.set(0, -c.h / 2, 0);
+  fly(at, poseAt(c.sx, c.sy + c.size * (1 - 1 / c.fit) / 2, c.size / c.fit, c.h), 1000, .15, () => {
+    c.cup.position.set(0, -c.h * c.fit / 2, 0);
     c.cup.quaternion.identity();
     c.g.add(c.cup);                         // back in the row
     held = null;

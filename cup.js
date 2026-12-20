@@ -95,10 +95,10 @@ export const VESSELS = {
    cups (and the configurator) takes it with no changes. Its profile is one of the small cups,
    lifted onto the board, for the configurator's Profile line. */
 {
-  const of = 'Cacao cup', k = .55, board = .09, t = VESSELS[of];
+  const of = 'Cacao cup', k = .7, board = .09, t = VESSELS[of];
   VESSELS['Cacao flight'] = {
     note: 'three cacao cups on a scalloped oak board — ÓOL', h: t.h * k + board, fill: t.fill, label: 'none',
-    flight: { of, n: 3, k, board },
+    flight: { of, n: 3, k, board, shades: [0, -.1, -.19] },   // each drink darker, as ÓOL's 70%, 87% and 90% are
     profile: t.profile.map(p => new THREE.Vector2(p.x * k, p.y * k + board))
   };
 }
@@ -306,7 +306,7 @@ ceramic.onBeforeCompile = reflectOnly;
 export const MATERIALS = {
   paper:   new THREE.MeshStandardMaterial({ color:0xf2f2f2, roughness:.92, side:THREE.DoubleSide }),
   ceramic,
-  stoneware: new THREE.MeshStandardMaterial({ color:0x1d1b1a, roughness:.9, side:THREE.DoubleSide }),
+  stoneware: new THREE.MeshStandardMaterial({ color:0x5e5852, roughness:.6, side:THREE.DoubleSide }),   // charcoal, light enough to show its shape
   wood:    new THREE.MeshStandardMaterial({ color:0xc99c6e, roughness:.75 }),   // pale oak
   glass:  new THREE.MeshPhysicalMaterial({ color:0xffffff, roughness:.02, transmission:1, thickness:.05, ior:1.5,
                                             attenuationColor:0xdcefe6, attenuationDistance:.8,
@@ -488,19 +488,19 @@ export function buildCup(cfg = {}){
 
 /* The board's outline: a rounded rectangle (a superellipse) whose edge rolls in soft scallops,
    as ÓOL's does. `inset` pulls it in evenly, for the hollow inside the raised lip. */
-function scallops(w, d, inset = 0){
+function scallops(w, d, inset = 0, lobes = 12){
   const N = 240, pts = [], len = [0];
   for(let i = 0; i < N; i++){
     const a = i / N * Math.PI * 2, c = Math.cos(a), sn = Math.sin(a);
     pts.push(new THREE.Vector2(Math.sign(c) * Math.abs(c) ** .3 * w / 2, Math.sign(sn) * Math.abs(sn) ** .3 * d / 2));
     if(i) len.push(len[i - 1] + pts[i].distanceTo(pts[i - 1]));
   }
-  const L = len[N - 1] + pts[0].distanceTo(pts[N - 1]), lobes = 18;   // spaced by length, so corners don't bunch them
+  const L = len[N - 1] + pts[0].distanceTo(pts[N - 1]);   // lobes spaced by length, so corners don't bunch them
   const s = new THREE.Shape();
   pts.forEach((p, i) => {
     const a = pts[(i + N - 1) % N], b = pts[(i + 1) % N];
     const nx = b.y - a.y, ny = a.x - b.x, nl = Math.hypot(nx, ny);   // outward normal (the loop runs anticlockwise)
-    const bump = .02 * Math.cos(len[i] / L * lobes * Math.PI * 2) - inset;
+    const bump = .018 * Math.cos(len[i] / L * lobes * Math.PI * 2) - inset;
     s[i ? 'lineTo' : 'moveTo'](p.x + nx / nl * bump, p.y + ny / nl * bump);
   });
   return s;
@@ -509,9 +509,13 @@ function scallops(w, d, inset = 0){
 /* The cups are `parts`: sloshCup moves each by its own pose, and hold.js picks them up one at a
    time while the board stays where it is. */
 function buildFlight(v, cfg){
-  const { of, n, k, board } = v.flight;
-  const pitch = (outerRadiusAt(VESSELS[of].profile, VESSELS[of].h * .5) * 2 + .1) * k;
-  const w = n * pitch + .2, d = pitch + .22, lip = .03;
+  const { of, n, k, board, shades = [] } = v.flight;
+  /* set down in two rows, the first cup in front of the rest, as a flight is put on the counter:
+     compact enough to stay big where it's drawn small, with fat ink lines (the city, the tray) */
+  const pitch = (outerRadiusAt(VESSELS[of].profile, VESSELS[of].h * .5) * 2 + .06) * k;
+  const back = n - 1, row = pitch * .8;
+  const spot = i => i ? [(i - 1 - (back - 1) / 2) * pitch, -row / 2] : [0, row / 2];
+  const w = Math.max(back, 1) * pitch + .22, d = row + pitch + .2, lip = .03;
   const group = new THREE.Group();
   const slab = (shape, depth) => {
     const g = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled:true, bevelThickness:.012, bevelSize:.012, bevelSegments:2, curveSegments:4 });
@@ -526,18 +530,20 @@ function buildFlight(v, cfg){
   group.add(plank, ring);
   const base = cfg.liquidMaterial || MATERIALS.cocoa;
   const parts = Array.from({ length: n }, (_, i) => {
-    /* each cup its own drink, so a cup picked up sloshes on its own; the colour is shared,
-       so the configurator's sliders still pour all of them at once */
+    /* each cup its own drink, so a cup picked up sloshes on its own, and its colour is the
+       place's own, shaded darker cup by cup */
     let mat = base;
     if(i && cfg.lod !== 'map'){
       mat = makeLiquid(base.isMeshPhysicalMaterial);
-      mat.userData.uOklch = base.userData.uOklch;
+      const o = base.userData.uOklch.value;
+      mat.userData.uOklch.value.set(Math.max(o.x + (shades[i] || 0), .08), o.y, o.z);
       mat.userData.uDepth = base.userData.uDepth;
       mat.envMap = base.envMap;
     }
     const cup = buildCup({ ...cfg, vessel: of, liquidMaterial: mat });
     cup.scale.setScalar(k);
-    cup.position.set((i - (n - 1) / 2) * pitch, board - lip, i % 2 ? -.04 : .04);   // a loose row, as they're set down
+    const [x, z] = spot(i);
+    cup.position.set(x, board - lip, z);
     cup.userData.home = cup.position.clone();   // hold.js puts it back here
     group.add(cup);
     return cup;
