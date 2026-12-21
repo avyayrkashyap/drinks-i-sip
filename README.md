@@ -33,7 +33,10 @@ their own (the 9/11 Memorial's oak grove, Little Island's) and the memorial's po
 openings cut with the stencil buffer (see `landmarks/911-memorial.js`). Times Square runs its classic signs
 (`landmarks/times-square.js`): Camel's smoke rings, Wrigley's neon fish, Bond's waterfall, Coca-Cola, Cup Noodles'
 steaming cup and the old bulb signs, with the zipper and the ball on One Times Square, animating only while the
-camera is down among them. View Tray flies every cup off the row onto a
+camera is down among them. Washington Square (`landmarks/washington-square.js`) has the Arch in marble with its
+statues, reliefs and inscriptions, the fountain on its axis, the Park House's trellis, the railings round the
+lawns and the Hangman's Elm. A landmark can stand in for the city's buildings (`hide.bins`) and for its statue
+records near it (`hide.statues`, metres). View Tray flies every cup off the row onto a
 wooden tray, in the same order, each beside a card with its details; clicking one
 goes back to it in the city. About carries the rating method and sources. Explore City
 slides the panel's paper off the edges and sends the cups away, so the map can be
