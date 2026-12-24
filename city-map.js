@@ -3,7 +3,8 @@
    Manhattan and the edges of Brooklyn, Queens and the Bronx, from open data at true scale.
    Buildings, trees and their materials stream in as map tiles (tiles/, built by scripts/tiles.py).
    Terrain: AWS Terrarium elevation tiles (USGS 3DEP). Needs maplibregl on window. */
-import { cityLayer, focusPolygons, focusPaper, SUN_AZIMUTH } from './city.js';
+import { cityLayer, focusPolygons, focusPaper } from './city.js';
+import { daylight } from './daylight.js';
 
 // Lengths on the ground in metres -> line pixels at any zoom (MapLibre's 512 px tiles, at ~40.78°N).
 const m = v => ['interpolate',['exponential',2],['zoom'], 0,['*',v,1 / 59270], 24,['*',v,2 ** 24 / 59270]];
@@ -160,8 +161,6 @@ export function cityMap(container, { view, hash = false, ...layer } = {}){
       },
       // ponytail: ~3–10 m DEM; swap for the NYC 2017 1-ft LiDAR DEM (pre-tiled to terrarium PMTiles) for rock outcrops
       terrain:{ source:'dem', exaggeration:1 },
-      sky:{ 'sky-color':'#c3d5e0', 'horizon-color':'#f3ede1', 'fog-color':'#f3ede1',      // a pale wash fading into the paper
-            'sky-horizon-blend':0.6, 'horizon-fog-blend':0.7, 'fog-ground-blend':0.55 },
       layers:[
         // land that is neither street nor park: back yards, lots and whatever lies under the buildings
         { id:'bg', type:'background', paint:{ 'background-pattern':'yard' } },
@@ -172,7 +171,7 @@ export function cityMap(container, { view, hash = false, ...layer } = {}){
         { id:'shade', type:'hillshade', source:'dem',
           paint:{ 'hillshade-shadow-color':'#4f4d78', 'hillshade-highlight-color':'#fffaf0',   // shade as a cool glaze
                   'hillshade-accent-color':'#6f6a58', 'hillshade-exaggeration':0.3,
-                  'hillshade-illumination-direction':SUN_AZIMUTH, 'hillshade-illumination-anchor':'map' } },
+                  'hillshade-illumination-anchor':'map' } },
         { id:'water', type:'fill', source:'omt', 'source-layer':'water', paint:{ 'fill-pattern':'water' } },
         // inked shorelines and park edges
         { id:'water-edge', type:'line', source:'omt', 'source-layer':'water',
@@ -215,6 +214,8 @@ export function cityMap(container, { view, hash = false, ...layer } = {}){
           paint:{ 'line-color':PAINT, 'line-width':m(0.3), 'line-gap-width':m(4) } },
         { id:'centre-lines', type:'line', ...ST, filter:kind('centre'),
           paint:{ 'line-color':'#dcb24a', 'line-width':m(0.12), 'line-gap-width':m(0.12) } },
+        // street lamps on the roadbeds, after dark (see light())
+        { id:'lamplight', type:'fill', ...ST, filter:kind('road'), layout:{ visibility:'none' }, paint:{ 'fill-color':'#ffb95e' } },
         ...(focus ? [
           { id:'focus-fade', type:'fill', source:'focus', filter:['==',['get','kind'],'out'],
             paint:{ 'fill-color':'#f3ede1', 'fill-opacity':0.85 } },
@@ -227,7 +228,20 @@ export function cityMap(container, { view, hash = false, ...layer } = {}){
   // before any tile is drawn; a background layer never fires styleimagemissing, so lazy loading isn't an option
   map.once('style.load', () => { for(const id in MATERIALS) map.addImage(id, MATERIALS[id](), { pixelRatio:2 }); });
   map.getCanvasContainer().appendChild(paper());          // under markers added later
-  map.on('load', () => map.addLayer(cityLayer({ origin:ORIGIN, ...layer })));
+  // The visitor's own time of day, kept up with as it passes. The sky is a pale wash fading into the haze.
+  let city = null;
+  const css = c => `rgb(${c.map(v => Math.round(v * 255))})`;
+  const light = () => {
+    const d = daylight(), fog = d.horizon.map((v, i) => v / d.tint[i]), top = Math.max(1, ...fog);   // the ground's tint comes on top of the fog
+    map.setSky({ 'sky-color':css(d.sky), 'horizon-color':css(d.horizon), 'fog-color':css(fog.map(v => v / top)),
+                 'sky-horizon-blend':0.6, 'horizon-fog-blend':1, 'fog-ground-blend':0.55 });
+    map.setPaintProperty('shade', 'hillshade-illumination-direction', d.azimuth);
+    map.setLayoutProperty('lamplight', 'visibility', d.lamps > 0 ? 'visible' : 'none');
+    map.setPaintProperty('lamplight', 'fill-opacity', 0.7 * d.lamps ** 3);
+    city?.light(d);
+  };
+  map.once('style.load', () => { light(); setInterval(light, 60e3); });
+  map.on('load', () => { city = cityLayer({ origin:ORIGIN, ...layer }); map.addLayer(city); light(); });
   // If the browser takes the graphics context back (iOS does, under memory pressure or in the background),
   // the city's GPU state is gone with it: start again rather than limp on with a broken map.
   map.on('webglcontextrestored', () => location.reload());

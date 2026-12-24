@@ -36,7 +36,10 @@ steaming cup and the old bulb signs, with the zipper and the ball on One Times S
 camera is down among them. Washington Square (`landmarks/washington-square.js`) has the Arch in marble with its
 statues, reliefs and inscriptions, the fountain on its axis, the Park House's trellis, the railings round the
 lawns and the Hangman's Elm. A landmark can stand in for the city's buildings (`hide.bins`) and for its statue
-records near it (`hide.statues`, metres). View Tray flies every cup off the row onto a
+records near it (`hide.statues`, metres). The city keeps the visitor's own time of day (`daylight.js`): their clock and
+their time zone's city, which the browser gives without asking, say where the sun stands in their sky, and that sets
+the light, the shadows and the sky; after dusk the windows, shops, street lamps and landmarks light up, and fewer windows stay
+lit in the small hours. Add `?at=21:30` to the address to see another hour; `node scripts/daylight.test.mjs` checks the sun. View Tray flies every cup off the row onto a
 wooden tray, in the same order, each beside a card with its details; clicking one
 goes back to it in the city. About carries the rating method and sources. Explore City
 slides the panel's paper off the edges and sends the cups away, so the map can be
