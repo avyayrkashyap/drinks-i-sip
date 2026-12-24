@@ -38,10 +38,11 @@ statues, reliefs and inscriptions, the fountain on its axis, the Park House's tr
 lawns and the Hangman's Elm. A landmark can stand in for the city's buildings (`hide.bins`) and for its statue
 records near it (`hide.statues`, metres). The city keeps the visitor's own time of day (`daylight.js`): their clock and
 their time zone's city, which the browser gives without asking, say where the sun stands in their sky, and that sets
-the light, the shadows and the sky; after dusk the windows, shops, street lamps and landmarks light up, and fewer windows stay
-lit in the small hours. Add `?at=21:30` to the address to see another hour; `node scripts/daylight.test.mjs` checks the sun. View Tray flies every cup off the row onto a
+the light, the shadows and the sky; after dusk the windows, shops, street lamps and landmarks light up, and in the
+small hours fewer windows stay lit and the streets dim. Add `?at=21:30` to the address to see another hour; `node scripts/daylight.test.mjs` checks the sun. View Tray flies every cup off the row onto a
 wooden tray, in the same order, each beside a card with its details; clicking one
-goes back to it in the city. About carries the rating method and sources. Explore City
+goes back to it in the city. The info button carries the rating method and sources and, under Settings,
+a slider that winds the city's light back up to 24 hours. Explore City
 slides the panel's paper off the edges and sends the cups away, so the map can be
 dragged, zoomed and turned freely from where it was; coming back drops the cups in
 again on the one nearest wherever you got to. While the city loads, hot chocolate

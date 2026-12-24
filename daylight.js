@@ -53,14 +53,15 @@ export function daylight(date = now()){
   const i = Math.max(1, HOURS.findIndex(h => h.at >= a)), hi = a > HOURS.at(-1).at ? HOURS.length - 1 : i, A = HOURS[hi - 1], B = HOURS[hi];
   const t = Math.min(1, Math.max(0, (a - A.at) / (B.at - A.at))), mix = (x, y) => x + (y - x) * t;
   const col = k => { const p = rgb(A[k]), q = rgb(B[k]); return p.map((v, j) => mix(v, q[j])); };
-  const h = date.getHours() + date.getMinutes() / 60, awake = Math.min(1, Math.max(0.35, h < 12 ? (h < 4 ? 1 - h / 3 : (h - 4) / 2) : 1));   // fewer windows in the small hours
+  const h = date.getHours() + date.getMinutes() / 60, awake = Math.min(1, Math.max(0.35, h < 12 ? (h < 4 ? 1 - (h - 1) / 3 : (h - 4) / 2) : 1));   // how many are up and about: fewer from 1 to 6 in the morning
   return { ...(a < -6 ? MOON : { altitude:Math.max(a, 6), azimuth:sun.azimuth }),   // never flatter than 6°: the shadows would run off the map
            sky:col('sky'), horizon:col('horizon'), tint:col('tint'), key:col('key'),
            strength:mix(A.strength, B.strength), lamps:mix(A.lamps, B.lamps), awake };
 }
 
-function now(){
-  const d = new Date(), at = /^(\d{1,2}):(\d\d)$/.exec(new URLSearchParams(globalThis.location?.search).get('at') || '');
+export const clock = { back:0 };                           // minutes behind the present: Settings' slider winds it (home.js)
+export function now(){
+  const d = new Date(Date.now() - clock.back * 60e3), at = /^(\d{1,2}):(\d\d)$/.exec(new URLSearchParams(globalThis.location?.search).get('at') || '');
   if(at) d.setHours(+at[1], +at[2]);
   return d;
 }

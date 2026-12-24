@@ -15,6 +15,7 @@ import { cityMap, MANHATTAN } from './city-map.js';
 import { buildCup, VESSELS, DEFAULT_CUP, DEFAULT_LIQUID, MATERIALS, setLiquid, makeLiquid, studio, sloshCup, innerRadiusAt } from './cup.js';
 import { holdCup } from './hold.js';
 import { loadLandmarks } from './landmarks/index.js';
+import { clock, now } from './daylight.js';
 
 const $ = id => document.getElementById(id);
 const PHONE = matchMedia('(max-width:640px) and (orientation:portrait)');   // the layout
@@ -864,9 +865,30 @@ function setSpot(c){
   wake();
 }
 
-/* ── about ── */
+/* ── about and settings ── */
 const about = $('about');
-$('about-open').onclick = () => about.showModal();
+$('about-open').onclick = () => { showTime(); about.showModal(); };
+for(const tab of about.querySelectorAll('[role=tab]')) tab.onclick = () => {
+  for(const t of about.querySelectorAll('[role=tab]')){ t.setAttribute('aria-selected', t === tab); $(t.getAttribute('aria-controls')).hidden = t !== tab; }
+};
+// winds the city back up to a day, relit as the knob moves; a reload is back to the present
+const back = $('back');
+function showTime(){
+  const t = now(), m = clock.back, clockTime = t.toLocaleTimeString([], { hour:'numeric', minute:'2-digit' });
+  const ago = m ? [m >= 60 && `${Math.floor(m / 60)} hr`, m % 60 && `${m % 60} min`].filter(Boolean).join(' ') + ' ago' : 'right now';
+  const day = t.toDateString() === new Date().toDateString() ? 'today' : 'yesterday';
+  $('back-time').textContent = clockTime;
+  $('back-ago').textContent = m ? `${day}, ${ago}` : ago;
+  back.setAttribute('aria-valuetext', m ? `${clockTime} ${day}, ${ago}` : `${clockTime}, ${ago}`);
+  back.parentNode.style.setProperty('--lo', 10 - m / 144);
+}
+back.value = 0;                             // browsers put a slider back where it was on a reload
+back.oninput = () => { clock.back = -back.value; showTime(); map.relight?.(); clearTimeout(settling); about.classList.add('sliding'); };
+// see-through until it's let go (change, for the arrow keys; it doesn't fire for a drag that ends where it began)
+let settling = 0;
+const settle = () => { clearTimeout(settling); settling = setTimeout(() => about.classList.remove('sliding'), 400); };
+back.addEventListener('change', settle);
+for(const e of ['pointerup', 'pointercancel']) addEventListener(e, settle);
 $('about-close').onclick = () => about.close();
 about.addEventListener('click', e => { if(e.target === about) about.close(); });   // a click on the backdrop
 

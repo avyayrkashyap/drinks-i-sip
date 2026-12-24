@@ -1,6 +1,6 @@
 // node scripts/daylight.test.mjs: the sun against published sunrise tables, and the time zone lookup.
 import assert from 'node:assert';
-import { sunAt, whereabouts, daylight } from '../daylight.js';
+import { sunAt, whereabouts, daylight, clock, now } from '../daylight.js';
 
 const near = (a, b, by, what) => assert(Math.abs(a - b) < by, `${what}: ${a}, expected ${b}`);
 const NY = [40.71, -74.01];
@@ -21,4 +21,8 @@ for(let h = 0; h < 24; h += 0.25){                         // every hour gives a
   for(const v of [d.altitude, d.azimuth, d.strength, d.lamps, d.awake, ...d.sky, ...d.horizon, ...d.tint, ...d.key]) assert(Number.isFinite(v), `${h}h: ${JSON.stringify(d)}`);
   assert(d.strength >= 0 && d.strength <= 1 && d.lamps >= 0 && d.lamps <= 1);
 }
+const up = h => daylight(new Date(2026, 11, 24, h)).awake;   // the streets are busiest through the evening, and quiet before dawn
+assert(up(21) === 1 && up(0) === 1 && up(4) < 0.5 && up(7) === 1);
+clock.back = 24 * 60;
+near(Date.now() - now(), 864e5, 1000, 'wound back a day');
 console.log('daylight: ok');

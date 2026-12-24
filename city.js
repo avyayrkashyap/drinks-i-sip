@@ -67,14 +67,6 @@ export function cityLayer({ origin, onStatus = () => {}, onFrame = null, focus =
     water:washed(new THREE.MeshStandardMaterial({ color:new THREE.Color(0.30, 0.45, 0.52) })),
     falls:washed(new THREE.MeshStandardMaterial({ color:0xffffff, transparent:true, opacity:0.5, depthWrite:false, side:THREE.DoubleSide }))};
 
-  // The city's ground is MapLibre's, so the hour's tint is laid over it as a glaze: drawn first, wherever there's ground (not sky).
-  const dusk = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
-    uniforms:{ uTint:HOUR.uTint }, depthWrite:false, depthFunc:THREE.GreaterDepth, toneMapped:false,
-    blending:THREE.CustomBlending, blendSrc:THREE.DstColorFactor, blendDst:THREE.ZeroFactor, blendSrcAlpha:THREE.ZeroFactor, blendDstAlpha:THREE.OneFactor,
-    vertexShader:'void main(){ gl_Position = vec4(position.xy, 1.0, 1.0); }',
-    fragmentShader:'uniform vec3 uTint; void main(){ gl_FragColor = vec4(pow(uTint, vec3(1.0 / 2.2)), 1.0); }' }));
-  Object.assign(dusk, { frustumCulled:false, renderOrder:-100 });
-  scene.add(dusk);
   const mirrors = [];                                       // unlit landmark materials that should darken with the city: [material, its colour by day]
 
   /* Light the city for an hour of the day: daylight.js's palette. */
@@ -897,7 +889,7 @@ Facade facade(vec3 N){
   // after dark: some windows lit, more in some buildings than others, the shops nearly all, and the street lamps on the lowest storeys
   float share = kind == 1.0 ? 0.9 : kind == 2.0 ? 0.0 : 0.18 + 0.4 * fract(seed * 5.3), grain = max(aa.x / bw, aa.y / fh);
   vec3 lamp = uLamps.x > 0.0 && inBay ? lampsAt(vec3(k, j, seed * 255.0), share, grain) * lampColour(h21(vec2(k, j + seed * 31.0))) : vec3(0.0);
-  o.glow = lamp * cov * far * 1.3 + c * vec3(1.0, 0.62, 0.28) * 0.5 * uLamps.x * exp(-max(p.y, 0.0) / 6.0) * (street ? 1.0 : 0.3);
+  o.glow = lamp * cov * far * 1.3 + c * vec3(1.0, 0.62, 0.28) * uLamps.x * (0.4 + 0.6 * uLamps.y) * exp(-max(p.y, 0.0) / 8.0) * (street ? 1.0 : 0.25);
 
   // the opening: a dark wash in an inked frame
   vec3 col = c;
