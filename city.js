@@ -14,9 +14,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { loadLandmarks } from './landmarks/index.js';
 
 const EARTH = 2 * Math.PI * 6371008.8;                    // MapLibre's circumference
-export const SUN_AZIMUTH = 215;                          // south-west, mid-afternoon
-const SUN = (az => new THREE.Vector3(Math.sin(az) * Math.cos(0.63), Math.cos(az) * Math.cos(0.63), Math.sin(0.63)))
-  (SUN_AZIMUTH * Math.PI / 180);                          // unit vector toward the sun, 36° up
+const SUN = new THREE.Vector3(-0.464, -0.663, 0.588);     // unit vector toward the sun, or the moon: see light()
 
 const mercator = (lng, lat) => [(lng + 180) / 360,
   (1 - Math.log(Math.tan(Math.PI / 4 + lat * Math.PI / 360)) / Math.PI) / 2];
@@ -68,6 +66,26 @@ export function cityLayer({ origin, onStatus = () => {}, onFrame = null, focus =
     bronze:washed(new THREE.MeshStandardMaterial({ color:new THREE.Color(0.10, 0.075, 0.05) })),
     water:washed(new THREE.MeshStandardMaterial({ color:new THREE.Color(0.30, 0.45, 0.52) })),
     falls:washed(new THREE.MeshStandardMaterial({ color:0xffffff, transparent:true, opacity:0.5, depthWrite:false, side:THREE.DoubleSide }))};
+
+  const mirrors = [];                                       // unlit landmark materials that should darken with the city: [material, its colour by day]
+
+  /* Light the city for an hour of the day: daylight.js's palette. */
+  function light({ altitude, azimuth, tint, key, horizon, strength, lamps, awake }){
+    const al = altitude * Math.PI / 180, az = azimuth * Math.PI / 180, linear = c => new THREE.Color().setRGB(...c, THREE.SRGBColorSpace);
+    SUN.set(Math.sin(az) * Math.cos(al), Math.cos(az) * Math.cos(al), Math.sin(al));
+    LIGHT.right.value.set(SUN.y, -SUN.x, 0).normalize();
+    LIGHT.up.value.crossVectors(LIGHT.right.value, SUN).normalize();
+    const t = linear(tint), k = linear(key), h = linear(horizon);
+    HOUR.uTint.value.copy(t);
+    HOUR.uKey.value.set(k.r, k.g, k.b, strength);
+    HOUR.uHaze.value.setRGB(h.r / t.r, h.g / t.g, h.b / t.b);   // tinted with the rest, it comes out the horizon's colour
+    HOUR.uLamps.value.set(lamps, awake);
+    shade.opacity = 0.3 * strength;
+    for(const [m, c] of mirrors) m.color.copy(c).multiply(t);
+    sunAt = null;
+    update();
+    map?.triggerRepaint();
+  }
 
   /* ------------------------------------------------------------ streaming */
   const tiles = new Map();          // 'x/y' (a quarter tile, one zoom finer than index.z) -> { x, y, d, rank, state, mesh, near, data }
@@ -185,6 +203,10 @@ export function cityLayer({ origin, onStatus = () => {}, onFrame = null, focus =
     next.group.position.set(next.x, next.y, z);
     const keep = /bridge|hell-gate/.test(next.slug);           // bridges stay drawn across the rivers, focus or not
     if(keep) next.group.traverse(o => { if(o.material) [o.material].flat().forEach(m => m.userData.keep = KEEP); });
+    next.group.traverse(o => { for(const m of [o.material || []].flat()){
+      m.userData.flood = FLOOD;                                 // floodlit after dark
+      if(m.isMeshBasicMaterial && m.envMap){ mirrors.push([m, m.color.clone()]); m.color.multiply(HOUR.uTint.value); }
+    } });
     if(next.trees) next.group.add(...plant(next.trees));
     next.group.traverse(o => {
       if(o.isMesh){ o.castShadow = !o.userData.noShadow; o.receiveShadow = true; [o.material].flat().forEach(washed); }
@@ -347,7 +369,7 @@ export function cityLayer({ origin, onStatus = () => {}, onFrame = null, focus =
   const m = new THREE.Matrix4(), inv = new THREE.Matrix4(), eye = new THREE.Vector4(), p0 = new THREE.Vector3(), inkAt = new THREE.Vector4(0, 0, 0, 1);
 
   return {
-    id:'city', type:'custom', renderingMode:'3d',
+    id:'city', type:'custom', renderingMode:'3d', light,
     onAdd(mapInstance, gl){
       map = mapInstance;
       renderer = new THREE.WebGLRenderer({ canvas:map.getCanvas(), context:gl });
@@ -493,9 +515,18 @@ function ghosted(mat){
    into the paper well beyond the view's centre.
    Outlines are real edges (see ink()), and city-map.js lays a sheet of paper over the whole map. */
 const VIEW = { uCentre:{ value:2000 } };               // metres from the eye to the map's centre
+/* The hour (see light() and daylight.js), shared by every wash: the glaze over the whole city, the light on faces
+   turned to the sun (rgb, strength), the far haze, and the lamps: how far they've come on, and how many are still up. */
+const HOUR = { uTint:{ value:new THREE.Color(1, 1, 1) }, uKey:{ value:new THREE.Vector4(1, 1, 1, 1) },
+               uHaze:{ value:new THREE.Color(0.86, 0.84, 0.78) }, uLamps:{ value:new THREE.Vector2(0, 1) }, uFlood:{ value:0 } };
+const FLOOD = { value:1 };                             // userData.flood on a landmark's materials: floodlit, and its glass lit from inside
 const WASH_GLSL = FOCUS_GLSL + /* glsl */`
-uniform vec3 uWashSun;
-uniform float uCentre;
+uniform vec3 uWashSun, uTint, uHaze;
+uniform vec4 uKey;
+uniform vec2 uLamps;
+uniform float uCentre, uFlood;
+vec3 wGlow = vec3(0.0);                                // lamplight, which the hour's tint doesn't dim
+float wGlass = 0.0;                                    // how much of this is a landmark's window
 float wSun = 1.0, wSunMul = 1.0, wLift = 0.0;          // the shadow map's verdict, a material's own small shadows, a graded wash
 float wHash(vec3 p){ p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
 float wNoise(vec3 x){
@@ -504,7 +535,15 @@ float wNoise(vec3 x){
              mix(mix(wHash(i + vec3(0, 0, 1)), wHash(i + vec3(1, 0, 1)), f.x), mix(wHash(i + vec3(0, 1, 1)), wHash(i + vec3(1, 1, 1)), f.x), f.y), f.z);
 }
 const vec3 GLAZE = vec3(0.52, 0.55, 0.76);             // the shadow wash: ultramarine with a little rose
-const vec3 HAZE = vec3(0.86, 0.84, 0.78);
+/* Lamplight in a grid of windows: which are lit (share of them, 0-1) in cells of whole windows. grain is how many
+   windows a pixel covers; past half of one the cells double up, so far off the lights stay a sparkle of dots
+   instead of shimmering or averaging out to a dull glow. */
+float lampsAt(vec3 cell, float share, float grain){
+  float l = max(log2(max(grain, 1e-4) * 2.5), 0.0), a = exp2(floor(l)), on = share * uLamps.x * uLamps.y;
+  if(on <= 0.0) return 0.0;
+  return mix(step(wHash(floor(cell / a) + 0.5), on), step(wHash(floor(cell / a * 0.5) + 0.5), on), fract(l));
+}
+vec3 lampColour(float h){ return mix(vec3(1.0, 0.50, 0.14), vec3(1.0, 0.76, 0.40), h); }   // tungsten, amber to pale
 vec3 wash(vec3 a, vec3 N, float sun){
   vec3 W = cameraPosition - vViewPosition;             // the view keeps world axes, so this is the world position
   float d = length(vViewPosition), ndl = dot(N, uWashSun);
@@ -514,13 +553,19 @@ vec3 wash(vec3 a, vec3 N, float sun){
   float bloom = wNoise(W * 0.035), mot = wNoise(W * 0.25 + 11.0);
   vec3 c = PAPER * pow(clamp(a / PAPER, 0.003, 1.0), vec3(0.72 + 0.4 * bloom + 0.16 * mot));   // pigment pools and thins
   c *= 0.92 + 0.1 * smoothstep(0.3, 0.5, ndl);         // a tone lighter on faces square to the sun
-  c *= mix(GLAZE * (0.88 + 0.24 * bloom), vec3(1.0), lit);
+  c *= mix(GLAZE * (0.88 + 0.24 * bloom), uKey.rgb, lit * uKey.a);
   c = mix(c, PAPER, wLift * (0.4 + 0.6 * lit));        // a wash graded lighter toward its top, as a painter lays one
   vec2 q = gl_FragCoord.xy;                            // granulation, in the paper's tooth
   float gr = wNoise(vec3(q * 0.45, 0.0)) * wNoise(vec3(q * 0.09, 3.0));
   c *= 1.0 - 0.35 * gr * (1.0 - min(dot(c, vec3(0.45)), 1.0));
   float haze = 0.65 * smoothstep(1.2, 3.5, d / uCentre) * smoothstep(800.0, 3000.0, d);   // what lies well beyond the view's centre
-  return ghost(mix(c, HAZE, haze), inFocus(W.xy));
+  float f = inFocus(W.xy);
+  if(uFlood * uLamps.x > 0.0){                         // a landmark after dark
+    wGlow += c * vec3(0.42, 0.27, 0.13) * uLamps.x * (N.z > 0.7 ? 0.3 : 1.0);
+    vec3 cell = W / vec3(3.3, 3.3, 3.75);
+    wGlow += wGlass * lampsAt(cell, 0.38, max(length(fwidth(cell.xy)), fwidth(cell.z))) * lampColour(wHash(floor(cell) + 7.5)) * 0.8;
+  }
+  return ghost(mix(c, uHaze, haze), f) * uTint + wGlow * f * (1.0 - haze);
 }`;
 
 // Re-light any lit three.js material as a wash. Its own colour, maps and onBeforeCompile still decide the
@@ -529,7 +574,8 @@ const LIT = s => s.replace('#include <lights_fragment_begin>', THREE.ShaderChunk
   .replace('directLight.color *= ( directLight.visible && receiveShadow ) ? getShadow( directionalShadowMap[ i ]',
            'wSun = ( directLight.visible && receiveShadow ) ? getShadow( directionalShadowMap[ i ]')
   .replace('vDirectionalShadowCoord[ i ] ) : 1.0;', '$& directLight.color *= wSun;')
-  .replace('#include <opaque_fragment>', `outgoingLight = wash(diffuseColor.rgb + totalEmissiveRadiance * 0.5, normal, wSun * wSunMul);
+  .replace('#include <opaque_fragment>', `wGlass = smoothstep(0.002, 0.012, max(totalEmissiveRadiance.r, totalEmissiveRadiance.b));
+    outgoingLight = wash(diffuseColor.rgb + totalEmissiveRadiance * 0.5, normal, wSun * wSunMul);
     #include <opaque_fragment>`);
 function washed(mat){
   if(!mat || mat.userData.washed || !(mat.isMeshStandardMaterial || mat.isMeshLambertMaterial || mat.isMeshPhongMaterial)) return mat;
@@ -537,7 +583,8 @@ function washed(mat){
   const prev = mat.onBeforeCompile, key = mat.customProgramCacheKey();
   mat.onBeforeCompile = function(sh, r){
     prev.call(this, sh, r);
-    Object.assign(sh.uniforms, FOCUS, VIEW, { uWashSun:{ value:SUN } }, mat.userData.keep ? { uKeep:mat.userData.keep } : {});
+    Object.assign(sh.uniforms, FOCUS, VIEW, HOUR, { uWashSun:{ value:SUN } }, mat.userData.keep ? { uKeep:mat.userData.keep } : {},
+                  mat.userData.flood ? { uFlood:mat.userData.flood } : {});
     sh.fragmentShader = LIT(sh.fragmentShader.replace('#include <common>', '#include <common>\n' + WASH_GLSL));
   };
   mat.customProgramCacheKey = () => key + '|wash';
@@ -704,7 +751,7 @@ function facadeMaterial(){
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', '#include <common>\n' + FACADE_GLSL)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-        Facade fa = facade(normalize(vNormal)); diffuseColor.rgb = fa.color; wSunMul = fa.sun;
+        Facade fa = facade(normalize(vNormal)); diffuseColor.rgb = fa.color; wSunMul = fa.sun; wGlow = fa.glow;
         if(vInfo.w < 0.5) wLift = 0.15 * smoothstep(0.4, 1.0, vFacade.y / max(vFacade.z, 1.0));   // walls`)
       .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n normal = fa.n;');
   };
@@ -719,7 +766,7 @@ function facadeMaterial(){
    pixels a window, the grid averages to its mean tone instead of shimmering. */
 const FACADE_GLSL = /* glsl */`
 varying vec3 vFacade, vTint; varying vec4 vInfo, vBay;
-struct Facade { vec3 color; vec3 n; float sun; };
+struct Facade { vec3 color; vec3 n; float sun; vec3 glow; };
 float h21(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float band(float f, float a, float b, float w){ return smoothstep(a - w, a + w, f) - smoothstep(b - w, b + w, f); }
 float box(vec2 p, vec2 a, vec2 b, vec2 w){ return band(p.x, a.x, b.x, w.x) * band(p.y, a.y, b.y, w.y); }
@@ -728,7 +775,7 @@ const vec3 AWNING[5] = vec3[5](vec3(0.05, 0.20, 0.09), vec3(0.45, 0.05, 0.035), 
 
 Facade facade(vec3 N){
   Facade o;
-  o.n = N; o.sun = 1.0;
+  o.n = N; o.sun = 1.0; o.glow = vec3(0.0);
   float type = vInfo.x, seed = vInfo.y / 255.0, part = floor(vInfo.w + 0.5), H = vFacade.z;
   if(part == 1.0){ o.color = mix(vTint, vec3(0.74, 0.68, 0.57), 0.5); return o; }   // roof: one light wash over tar, gravel or coating
   vec3 wall = vTint;                                   // per building, from city-worker.js paint()
@@ -794,6 +841,8 @@ Facade facade(vec3 N){
     vec3 c = mix(g, wall * 1.2, spand * mix(0.3, 0.8, near));
     c = mix(c, INK, max(mull * 0.75, lobby ? 0.0 : 0.6 * band(ly, 0.8, 0.86, aa.y)) * near);
     o.color = c;
+    float on = lobby ? uLamps.x : lampsAt(vec3(k / 3.0, j, seed * 255.0), 0.12 + 0.5 * fract(seed * 5.3), max(aa.x / bw / 3.0, aa.y / fh));   // whole offices at a time
+    o.glow = mix(vec3(1.0, 0.62, 0.26), vec3(0.86, 0.84, 0.58), fract(seed * 3.7)) * on * 0.75 * (1.0 - spand) * (1.0 - mull * near);
     return o;
   }
 
@@ -837,6 +886,11 @@ Facade facade(vec3 N){
   if(kind == 1.0 && inBay)                             // a shop's sign or awning, in a sign painter's colours
     c = mix(c, AWNING[int(h21(vec2(floor(k / 2.0), seed)) * 4.99)], band(ly, hs - 0.95, hs - 0.3, aa.y));
 
+  // after dark: some windows lit, more in some buildings than others, the shops nearly all, and the street lamps on the lowest storeys
+  float share = kind == 1.0 ? 0.9 : kind == 2.0 ? 0.0 : 0.18 + 0.4 * fract(seed * 5.3), grain = max(aa.x / bw, aa.y / fh);
+  vec3 lamp = uLamps.x > 0.0 && inBay ? lampsAt(vec3(k, j, seed * 255.0), share, grain) * lampColour(h21(vec2(k, j + seed * 31.0))) : vec3(0.0);
+  o.glow = lamp * cov * far * 1.3 + c * vec3(1.0, 0.62, 0.28) * uLamps.x * (0.4 + 0.6 * uLamps.y) * exp(-max(p.y, 0.0) / 8.0) * (street ? 1.0 : 0.25);
+
   // the opening: a dark wash in an inked frame
   vec3 col = c;
   if(win > 0.0 && far < 1.0){
@@ -855,6 +909,7 @@ Facade facade(vec3 N){
     vec2 r = aa * 1.4;                                  // the frame: an inked rim ~1.4 px wide
     float frame = 1.0 - box(wc, -hw + r, hw - r, aa);
     col = mix(c, mix(g, INK, max(bars * det, frame * 0.85)), win);
+    o.glow = mix(o.glow, lamp * (0.7 + 0.3 * wc.y / hw.y) * (1.0 - max(bars * det, frame * 0.85)), win * (1.0 - far));
   }
   if(far > 0.0) col = mix(col, mix(c, vec3(0.05, 0.055, 0.075), cov * 0.8), far);
 
@@ -867,6 +922,7 @@ Facade facade(vec3 N){
                      max(mix(0.25, step(0.8, fract(p.x / 0.12)), det) * band(ly, yp, yp + 0.9, aa.y),
                          band(ly - yp - (s - 0.15) / 0.7 * (fh - yp), -0.05, 0.05, aa.y + aa.x) * band(s, 0.15, 0.85, aa.x / bw)));
     col = mix(col, INK, iron * on);
+    o.glow *= 1.0 - iron * on;
     float up = mod(yp - ly, fh), us = u + drop.x * 0.5 / bw;
     float shade = up < drop.y ? 0.85 : up < drop.y + 0.9 ? 0.4 : 0.0;
     o.sun *= 1.0 - shade * band(us, -0.1, 2.1, aa.x / bw) * step(1.0, j + step(yp, ly));

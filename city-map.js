@@ -3,13 +3,17 @@
    Manhattan and the edges of Brooklyn, Queens and the Bronx, from open data at true scale.
    Buildings, trees and their materials stream in as map tiles (tiles/, built by scripts/tiles.py).
    Terrain: AWS Terrarium elevation tiles (USGS 3DEP). Needs maplibregl on window. */
-import { cityLayer, focusPolygons, focusPaper, SUN_AZIMUTH } from './city.js';
+import { cityLayer, focusPolygons, focusPaper } from './city.js';
+import { daylight } from './daylight.js';
 
 // Lengths on the ground in metres -> line pixels at any zoom (MapLibre's 512 px tiles, at ~40.78°N).
 const m = v => ['interpolate',['exponential',2],['zoom'], 0,['*',v,1 / 59270], 24,['*',v,2 ** 24 / 59270]];
 const ST = { source:'streets', 'source-layer':'street' }, kind = k => ['==',['get','kind'],k];
 const PAINT = '#f7f2e6';                                  // street paint: the paper left bare
 const INK = '#3a2f27';
+// typical NYC roadbeds, in metres, by OSM class
+const ROAD_WIDTH = ['match',['get','class'], 'motorway',22, 'trunk',18, 'primary',16, 'secondary',13, 'tertiary',11, 'minor',9, 'service',5, 6];
+const AVENUES = ['motorway','trunk','primary','secondary','tertiary'];
 // ink lines a hair wide at street level, fading out as the map zooms away
 const hair = w => ['interpolate',['linear'],['zoom'], 13,w * 0.3, 16,w * 0.8, 18,w * 1.2];
 const AREA = [[-74.03,40.695],[-73.94,40.69],[-73.935,40.735],[-73.90,40.745],[-73.895,40.79],[-73.89,40.82],
@@ -147,6 +151,7 @@ export function cityMap(container, { view, hash = false, ...layer } = {}){
     attributionControl:{ compact:true, customAttribution:'NYC Open Data: DoITT 3D Building Model, LPC, PLUTO, NYC Parks Forestry and Monuments' },
     style:{
       version:8,
+      transition:{ duration:0 },   // the ground is drawn once per change, over the terrain: a fading colour would stick partway
       sources:{
         omt:{ type:'vector', url:'https://tiles.openfreemap.org/planet' },
         dem:{ type:'raster-dem', encoding:'terrarium', tileSize:256, maxzoom:15,
@@ -156,12 +161,11 @@ export function cityMap(container, { view, hash = false, ...layer } = {}){
         streets:{ type:'vector', minzoom:13, maxzoom:16, bounds:[-74.03, 40.69, -73.89, 40.885],
                   tiles:[new URL('streets/', location.href).href + '{z}/{x}/{y}.pbf'],   // braces added after URL(), so they stay unencoded
                   attribution:'Streets: NYC Planimetric Database, OpenStreetMap' },
-        ...(focus && { focus:{ type:'geojson', data:outOfFocus(focus, faded.coordinates) }, faded:{ type:'image', ...faded } })
+        ...(focus && { focus:{ type:'geojson', data:outOfFocus(focus, faded.coordinates) }, faded:{ type:'image', ...faded },
+                     'faded-night':{ type:'image', ...focusPaper(layer.focus, ORIGIN, [86, 97, 138]) } })
       },
       // ponytail: ~3–10 m DEM; swap for the NYC 2017 1-ft LiDAR DEM (pre-tiled to terrarium PMTiles) for rock outcrops
       terrain:{ source:'dem', exaggeration:1 },
-      sky:{ 'sky-color':'#c3d5e0', 'horizon-color':'#f3ede1', 'fog-color':'#f3ede1',      // a pale wash fading into the paper
-            'sky-horizon-blend':0.6, 'horizon-fog-blend':0.7, 'fog-ground-blend':0.55 },
       layers:[
         // land that is neither street nor park: back yards, lots and whatever lies under the buildings
         { id:'bg', type:'background', paint:{ 'background-pattern':'yard' } },
@@ -172,7 +176,7 @@ export function cityMap(container, { view, hash = false, ...layer } = {}){
         { id:'shade', type:'hillshade', source:'dem',
           paint:{ 'hillshade-shadow-color':'#4f4d78', 'hillshade-highlight-color':'#fffaf0',   // shade as a cool glaze
                   'hillshade-accent-color':'#6f6a58', 'hillshade-exaggeration':0.3,
-                  'hillshade-illumination-direction':SUN_AZIMUTH, 'hillshade-illumination-anchor':'map' } },
+                  'hillshade-illumination-anchor':'map' } },
         { id:'water', type:'fill', source:'omt', 'source-layer':'water', paint:{ 'fill-pattern':'water' } },
         // inked shorelines and park edges
         { id:'water-edge', type:'line', source:'omt', 'source-layer':'water',
@@ -185,8 +189,7 @@ export function cityMap(container, { view, hash = false, ...layer } = {}){
           filter:['all', ['!=',['get','brunnel'],'tunnel'], ['!=',['get','class'],'path'], ['!',['within',{ type:'Polygon', coordinates:[AREA] }]],
                   ['!',['all', ['==',['get','brunnel'],'bridge'], ['within',{ type:'Polygon', coordinates:[GWB] }]]]],   // landmarks/ draws its deck
           layout:{ 'line-cap':'round', 'line-join':'round' },
-          paint:{ 'line-color':'#b1aaa4', 'line-width':m(['match',['get','class'], 'motorway',22, 'trunk',18, 'primary',16,
-                  'secondary',13, 'tertiary',11, 'minor',9, 'service',5, 6]) } },
+          paint:{ 'line-color':'#b1aaa4', 'line-width':m(ROAD_WIDTH) } },
         // park paths from OSM, under the surveyed ones so those win where both exist
         { id:'paths', type:'line', source:'omt', 'source-layer':'transportation',
           filter:['all', ['==',['get','class'],'path'], ['!=',['get','brunnel'],'tunnel']],
@@ -218,7 +221,19 @@ export function cityMap(container, { view, hash = false, ...layer } = {}){
         ...(focus ? [
           { id:'focus-fade', type:'fill', source:'focus', filter:['==',['get','kind'],'out'],
             paint:{ 'fill-color':'#f3ede1', 'fill-opacity':0.85 } },
-          { id:'focus-paper', type:'raster', source:'faded', paint:{ 'raster-fade-duration':0 } },
+          { id:'focus-paper', type:'raster', source:'faded', paint:{ 'raster-fade-duration':0 } }] : []),
+        // The hour: a glaze over all of the ground, then the street lamps shining above it (see light()). Avenues
+        // are whitest and widest, side streets amber; the wide soft one is light spilling on the sidewalks.
+        { id:'dusk', type:'background', paint:{ 'background-color':'#000', 'background-opacity':0 } },
+        ...[['lamp-spill', 2.6, 1.3, '#ff9d3c', '#ff9d3c'], ['lamplight', 1.25, 0.6, '#ffe2ab', '#ffbe68']].map(([id, wide, blur, avenue, street]) => ({
+          id, type:'line', source:'omt', 'source-layer':'transportation', minzoom:12,
+          filter:['all', ['!',['has','brunnel']], ['in',['get','class'],['literal',[...AVENUES, 'minor','service']]]],
+          layout:{ 'line-cap':'round', 'line-join':'round' },
+          paint:{ 'line-color':['match',['get','class'], AVENUES,avenue, street], 'line-opacity':0,
+                  'line-width':m(['*',ROAD_WIDTH,wide]), 'line-blur':m(['*',ROAD_WIDTH,blur]) } })),
+        ...(focus ? [                                     // out of focus, the lamps go under night-coloured paper
+          { id:'night-fade', type:'fill', source:'focus', filter:['==',['get','kind'],'out'], paint:{ 'fill-color':'#56618a', 'fill-opacity':0 } },
+          { id:'night-paper', type:'raster', source:'faded-night', paint:{ 'raster-fade-duration':0, 'raster-opacity':0 } },
           { id:'focus-edge', type:'line', source:'focus', filter:['==',['get','kind'],'in'], layout:{ 'line-join':'round' },
             paint:{ 'line-color':INK, 'line-width':hair(2), 'line-opacity':0.85 } }] : [])
       ]
@@ -227,7 +242,26 @@ export function cityMap(container, { view, hash = false, ...layer } = {}){
   // before any tile is drawn; a background layer never fires styleimagemissing, so lazy loading isn't an option
   map.once('style.load', () => { for(const id in MATERIALS) map.addImage(id, MATERIALS[id](), { pixelRatio:2 }); });
   map.getCanvasContainer().appendChild(paper());          // under markers added later
-  map.on('load', () => map.addLayer(cityLayer({ origin:ORIGIN, ...layer })));
+  // The visitor's own time of day, kept up with as it passes. The sky is a pale wash fading into the haze.
+  let city = null;
+  const css = c => `rgb(${c.map(v => Math.round(v * 255))})`;
+  const light = () => {
+    const d = daylight(), low = Math.min(...d.tint), glaze = 1 - low;
+    map.setSky({ 'sky-color':css(d.sky), 'horizon-color':css(d.horizon), 'fog-color':css(d.horizon),
+                 'sky-horizon-blend':0.6, 'horizon-fog-blend':1, 'fog-ground-blend':0.55 });
+    map.getContainer().style.background = css(d.horizon);         // haze where the land runs out, short of the horizon
+    map.setPaintProperty('shade', 'hillshade-illumination-direction', d.azimuth);
+    // the hour's tint as a see-through colour that does to the ground's average what multiplying by it would
+    map.setPaintProperty('dusk', 'background-color', css(d.tint.map((t, i) => glaze && [0.8, 0.79, 0.7][i] * (t - low) / glaze)));
+    map.setPaintProperty('dusk', 'background-opacity', glaze);
+    const lamps = d.lamps ** 3 * (0.4 + 0.6 * d.awake);           // busiest while people are out, never quite off
+    map.setPaintProperty('lamplight', 'line-opacity', 0.9 * lamps);
+    map.setPaintProperty('lamp-spill', 'line-opacity', 0.45 * lamps);
+    if(focus){ map.setPaintProperty('night-fade', 'fill-opacity', 0.85 * lamps); map.setPaintProperty('night-paper', 'raster-opacity', lamps); }
+    city?.light(d);
+  };
+  map.once('style.load', () => { light(); setInterval(light, 60e3); map.relight = light; });   // relight: for when the clock is wound
+  map.on('load', () => { city = cityLayer({ origin:ORIGIN, ...layer }); map.addLayer(city); light(); });
   // If the browser takes the graphics context back (iOS does, under memory pressure or in the background),
   // the city's GPU state is gone with it: start again rather than limp on with a broken map.
   map.on('webglcontextrestored', () => location.reload());
