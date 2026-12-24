@@ -198,7 +198,7 @@ export function cityLayer({ origin, onStatus = () => {}, onFrame = null, focus =
     const next = marks.filter(l => !l.group && Math.hypot(l.x - vx, l.y - vy) < FAR + 1000)
       .sort((a, b) => Math.hypot(a.x - vx, a.y - vy) - Math.hypot(b.x - vx, b.y - vy))[0];
     if(!next) return;
-    const z = map.queryTerrainElevation([next.lng, next.lat]);
+    const z = next.z ?? map.queryTerrainElevation([next.lng, next.lat]);
     if(z == null){ setTimeout(update, 500); return; }           // terrain not in yet
     try{ next.group = next.build(); }
     catch(err){ console.warn('landmark', next.slug, err); next.group = new THREE.Group(); }

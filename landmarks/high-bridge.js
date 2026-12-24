@@ -20,7 +20,7 @@ const ground = x => lerpPts([[-160, 30], [-150, 17.1], [-130, 6.0], [-110, 4.6],
 
 export default {
   name: 'High Bridge',
-  lng: -73.9301362, lat: 40.8423137,
+  lng: -73.9301362, lat: 40.8423137, z: 1.51,
   hide: { bins: [] },
   build(){
     const k = kit();

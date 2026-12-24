@@ -20,7 +20,7 @@ const T = 532.4, NJA = -718.6, NYA = 730.4;
 
 export default {
   name: 'George Washington Bridge',
-  lng: -73.9526528, lat: 40.8516649,
+  lng: -73.9526528, lat: 40.8516649, z: -0.81,
   hide: { bins: [] },
   build(){
     const k = kit();

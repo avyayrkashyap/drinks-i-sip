@@ -27,7 +27,7 @@ const ROAD = 12.95;                              // half the deck width
 
 export default {
   name: 'Brooklyn Bridge',
-  lng: -73.9963595, lat: 40.7056921,
+  lng: -73.9963595, lat: 40.7056921, z: 0.4,
   hide: { bins: [] },
   build(){
     const k = kit();

@@ -2,9 +2,10 @@
    parks, with city.js drawing the buildings, trees and landmarks in three.js on top.
    Manhattan and the edges of Brooklyn, Queens and the Bronx, from open data at true scale.
    Buildings, trees and their materials stream in as map tiles (tiles/, built by scripts/tiles.py).
-   Terrain: AWS Terrarium elevation tiles (USGS 3DEP). Needs maplibregl on window. */
+   Terrain: AWS Terrarium elevation tiles (USGS 3DEP), the rivers flattened by terrain.js. Needs maplibregl on window. */
 import { cityLayer, focusPolygons, focusPaper, FAR } from './city.js';
 import { daylight } from './daylight.js';
+import { terrain } from './terrain.js';
 
 // Lengths on the ground in metres -> line pixels at any zoom (MapLibre's 512 px tiles, at ~40.78°N).
 const m = v => ['interpolate',['exponential',2],['zoom'], 0,['*',v,1 / 59270], 24,['*',v,2 ** 24 / 59270]];
@@ -144,6 +145,11 @@ const ORIGIN = [-73.965, 40.782];                       // Central Park; the sce
 
 export function cityMap(container, { view, hash = false, ...layer } = {}){
   const focus = layer.focus && focusPolygons(layer.focus), faded = layer.focus && focusPaper(layer.focus, ORIGIN);
+  maplibregl.addProtocol('terrain', async ({ url }, { signal }) => {
+    const data = await terrain(...url.match(/\d+/g).map(Number), signal);
+    if(!data) throw new Error('no elevation tile ' + url);
+    return { data };
+  });
   const map = new maplibregl.Map({
     container, ...view, hash,
     maxPitch:80, canvasContextAttributes:{ antialias:!COARSE },
@@ -155,7 +161,7 @@ export function cityMap(container, { view, hash = false, ...layer } = {}){
       sources:{
         omt:{ type:'vector', url:'https://tiles.openfreemap.org/planet' },
         dem:{ type:'raster-dem', encoding:'terrarium', tileSize:256, maxzoom:15,
-              tiles:['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'],
+              tiles:['terrain://{z}/{x}/{y}'],
               attribution:'Elevation: USGS 3DEP via AWS Terrain Tiles' },
         // roadbeds, sidewalks, medians and crosswalks (streets/, built by scripts/streets.py)
         streets:{ type:'vector', minzoom:13, maxzoom:16, bounds:[-74.03, 40.69, -73.89, 40.885],

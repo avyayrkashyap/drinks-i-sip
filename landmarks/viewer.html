@@ -24,7 +24,7 @@
      landmarks/viewer.html?m=empire-state&view=se    from the south-east (n, ne, e, se, s, sw, w, nw, top)
 
    A landmark module (landmarks/<slug>.js) default-exports
-     { name, lng, lat, hide:{ bins:[...] }, build() -> THREE.Group }
+     { name, lng, lat, hide:{ bins:[...] }, build() -> THREE.Group }, and z if it stands in the river: the altitude of its origin
    build() works in metres: x east, y north, z up, origin on the ground at (lng, lat).
    hide lists the BINs of the generic extruded buildings it replaces in the city. */
 import * as THREE from 'three';

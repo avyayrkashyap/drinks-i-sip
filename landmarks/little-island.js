@@ -48,7 +48,7 @@ for(let i = 0; i < 12; i++) for(let j = 0; j < 12; j++){
 
 export default {
   name: 'Little Island',
-  lng: -74.010614, lat: 40.742006,
+  lng: -74.010614, lat: 40.742006, z: 1.5,
   hide: { bins: [] },
   trees: grove(),
   build(){

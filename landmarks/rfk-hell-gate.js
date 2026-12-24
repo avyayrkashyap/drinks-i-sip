@@ -20,7 +20,7 @@ const T = 210.3, A = 425;
 
 export default {
   name: 'RFK Bridge, Hell Gate span',
-  lng: -73.9267137, lat: 40.7796960,
+  lng: -73.9267137, lat: 40.7796960, z: -2.04,
   hide: { bins: [] },
   build(){
     const k = kit();

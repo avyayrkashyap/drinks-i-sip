@@ -22,7 +22,7 @@ const Y = 16.75, PEAK = 92, BOT = 40;
 
 export default {
   name: 'Queensboro Bridge',
-  lng: -73.9572765, lat: 40.7580740,
+  lng: -73.9572765, lat: 40.7580740, z: 1.56,
   hide: { bins: [] },
   build(){
     const k = kit();

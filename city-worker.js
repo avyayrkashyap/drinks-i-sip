@@ -2,6 +2,7 @@
    page can hand straight to the GPU, off the main thread so panning never stalls.
    Scene units are metres from the page's origin: x east, y north, z altitude above sea level. */
 import { ShapeUtils, Vector2 } from 'https://cdn.jsdelivr.net/npm/three@0.185.1/build/three.module.js';
+import { terrain } from './terrain.js';
 
 const MATERIAL = { brick:0, brownstone:1, limestone:2, pale_brick:3, glass:4, stucco:5, granite:6, concrete:7, terracotta:8, cast_iron:9 };
 const M = MATERIAL;
@@ -47,9 +48,8 @@ onmessage = async ({ data }) => {
 /* Terrarium elevation for this z15 tile (~3.6 m a pixel), as a bilinear sampler in mercator units.
    Points just past the tile's edge clamp to it. */
 async function loadElevation(x, y, z){
-  const r = await fetch(`https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${x}/${y}.png`);
-  if(!r.ok) return () => 0;
-  const img = await createImageBitmap(await r.blob());
+  const img = await terrain(z, x, y);
+  if(!img) return () => 0;
   const ctx = new OffscreenCanvas(256, 256).getContext('2d', { willReadFrequently:true });
   ctx.drawImage(img, 0, 0);
   const px = ctx.getImageData(0, 0, 256, 256).data, m = new Float32Array(256 * 256);

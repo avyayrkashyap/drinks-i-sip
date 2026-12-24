@@ -22,7 +22,7 @@ const T = 222.5, A = 443.5, AL = 32;
 
 export default {
   name: 'Manhattan Bridge',
-  lng: -73.9904663, lat: 40.7069704,
+  lng: -73.9904663, lat: 40.7069704, z: -5.05,
   hide: { bins: [] },
   build(){
     const k = kit();

@@ -22,7 +22,7 @@ const RED = 0x9e4a3d;
 
 export default {
   name: 'Williamsburg Bridge',
-  lng: -73.9721308, lat: 40.7135809,
+  lng: -73.9721308, lat: 40.7135809, z: -0.76,
   hide: { bins: [] },
   build(){
     const k = kit();
