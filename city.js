@@ -6,8 +6,8 @@
 
    Tiles come from tiles/ (built by scripts/tiles.py), and city-worker.js turns each one into
    GPU-ready arrays off the main thread, a quarter of a tile at a time (~465 m a side). Only the
-   quarters the camera sees within FAR metres are kept, with the ring round them; trees and their
-   ground shadows only within NEAR; the sun's shadow map follows the view.
+   quarters the camera sees within FAR metres are kept, with the ring round them; trees in full and their
+   ground shadows only within NEAR, simpler ones out to WOODS; the sun's shadow map follows the view.
    Everything is drawn as an ink-and-watercolour illustration: see DRAWN LOOK. */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -20,7 +20,8 @@ const mercator = (lng, lat) => [(lng + 180) / 360,
   (1 - Math.log(Math.tan(Math.PI / 4 + lat * Math.PI / 360)) / Math.PI) / 2];
 
 const PHONE = matchMedia('(pointer: coarse)').matches;   // phones get a nearer horizon and coarser shadows
-const NEAR = PHONE ? 1200 : 2000, FAR = PHONE ? 3000 : 5000;
+const NEAR = PHONE ? 1200 : 2000, WOODS = 2 * NEAR;
+export const FAR = PHONE ? 3000 : 5000;
 
 /* onFrame({ scene, clip, toScene, map }) runs before each draw, for callers adding their own objects:
    clip maps scene metres to clip space (screen position = clip · p / w), toScene(lng, lat) gives [x, y].
@@ -55,7 +56,7 @@ export function cityLayer({ origin, onStatus = () => {}, onFrame = null, focus =
   scene.add(sun, sun.target);
 
   const buildingMaterial = facadeMaterial();
-  const foliage = { broadleaf:[broadleafCrown(), ...leafMaterials(false)], conifer:[coniferCrown(), ...leafMaterials(true)] };
+  const foliage = { broadleaf:[broadleafCrown(), ...leafMaterials(false), broadleafCrown(6, 1.6)], conifer:[coniferCrown(), ...leafMaterials(true), coniferCrown(8, 1.6)] };
   const trunk = wood(), bark = washed(new THREE.MeshStandardMaterial({ color:0x2a1f19 }));
   const shade = ghosted(new THREE.ShadowMaterial({ color:0x2a2f6a, opacity:0.3 }));   // cast shadows on the ground: a cool glaze
   const statueShapes = statueModels();
@@ -80,6 +81,7 @@ export function cityLayer({ origin, onStatus = () => {}, onFrame = null, focus =
     HOUR.uKey.value.set(k.r, k.g, k.b, strength);
     HOUR.uHaze.value.setRGB(h.r / t.r, h.g / t.g, h.b / t.b);   // tinted with the rest, it comes out the horizon's colour
     HOUR.uLamps.value.set(lamps, awake);
+    bulbs.visible = lamps > 0;
     shade.opacity = 0.3 * strength;
     for(const [m, c] of mirrors) m.color.copy(c).multiply(t);
     sunAt = null;
@@ -138,7 +140,7 @@ export function cityLayer({ origin, onStatus = () => {}, onFrame = null, focus =
       const rank = seen ? d : d + 5000;                                    // what's on screen first
       if(!t){ tiles.set(k, { x, y, d, rank, state:'queued' }); continue; }
       t.d = d; t.rank = rank;
-      if(t.state === 'ready'){ showNear(t, t.d < NEAR); inkOn(t); }
+      if(t.state === 'ready'){ showNear(t, nearness(t.d)); inkOn(t); }
     }
     pump();
     dropLandmarks(cx, cy);
@@ -204,12 +206,13 @@ export function cityLayer({ origin, onStatus = () => {}, onFrame = null, focus =
     const keep = /bridge|hell-gate/.test(next.slug);           // bridges stay drawn across the rivers, focus or not
     if(keep) next.group.traverse(o => { if(o.material) [o.material].flat().forEach(m => m.userData.keep = KEEP); });
     next.group.traverse(o => { for(const m of [o.material || []].flat()){
-      m.userData.flood = FLOOD;                                 // floodlit after dark
+      m.userData.flood = m.userData.road ? ROADWAY : keep ? BRIDGE : FLOOD;   // lit after dark
       if(m.isMeshBasicMaterial && m.envMap){ mirrors.push([m, m.color.clone()]); m.color.multiply(HOUR.uTint.value); }
     } });
     if(next.trees) next.group.add(...plant(next.trees));
     next.group.traverse(o => {
       if(o.isMesh){ o.castShadow = !o.userData.noShadow; o.receiveShadow = true; [o.material].flat().forEach(washed); }
+      else if(o.isPoints){ o.material = bulbs; o.renderOrder = 1; }                       // a bridge's strings of lamps, over the ink
       else if(o.isLine){ o.material.color.setRGB(0.03, 0.025, 0.02); ghosted(o.material); }   // cables and hangers: already ink
     });
     try{
@@ -277,34 +280,36 @@ export function cityLayer({ origin, onStatus = () => {}, onFrame = null, focus =
       if(b.inkA.length){ t.ink = ink(b.inkA, b.inkF, g.boundingSphere); inkOn(t); scene.add(t.ink); }
     }
     t.data = { ...data, buildings:{ inkLen:b.inkLen } };          // the GPU has the rest
-    showNear(t, t.d < NEAR);
+    showNear(t, nearness(t.d));
     shadowsDirty = true;
     map?.triggerRepaint();
     report();
   }
 
-  // Trees, statues and the ground that catches their shadows only exist near the view.
-  function showNear(t, on){
-    if(on === !!t.near) return;
-    if(!on){
+  // Trees, statues and the ground that catches their shadows only exist near the view (2). Further out there are
+  // only trees (1): a few big leaf cards each, with no trunk or shadow, as they're a few pixels across.
+  const nearness = d => d < NEAR ? 2 : d < WOODS ? 1 : 0;
+  function showNear(t, level){
+    if(level === (t.level || 0)) return;
+    t.level = level;
+    if(t.near){
       for(const m of t.near.children){ if(m.isInstancedMesh) m.dispose(); else if(!m.userData.shared) m.geometry.dispose(); }
       scene.remove(t.near);
       t.near = null;
       shadowsDirty = true;
-      return;
     }
+    if(!level) return;
     t.near = new THREE.Group();
     for(const [kind, { mat, col }] of Object.entries(t.data.trees)){
-      const [crown, leaves, depth] = foliage[kind], n = mat.length / 16;
-      const top = new THREE.InstancedMesh(crown, leaves, n), stem = new THREE.InstancedMesh(trunk, bark, n);
-      top.instanceMatrix.array.set(mat);
-      stem.instanceMatrix.array.set(mat);
+      const [crown, leaves, depth, sparse] = foliage[kind], n = mat.length / 16;
+      const top = new THREE.InstancedMesh(level === 1 ? sparse : crown, leaves, n), parts = level === 1 ? [top] : [top, new THREE.InstancedMesh(trunk, bark, n)];
       top.instanceColor = new THREE.InstancedBufferAttribute(col, 3);
       top.customDepthMaterial = depth;
-      for(const m of [top, stem]){ m.castShadow = m.receiveShadow = true; m.computeBoundingSphere(); }
+      for(const m of parts){ m.instanceMatrix.array.set(mat); m.castShadow = m.receiveShadow = level === 2; m.computeBoundingSphere(); }
       top.boundingSphere.radius += 15;                       // leaf cards reach past the instance centres
-      t.near.add(top, stem);
+      t.near.add(...parts);
     }
+    if(level === 1){ scene.add(t.near); return; }
     for(const [key, { mat, col }] of Object.entries(t.data.statues)){
       const [kind, finish] = key.split(':');
       if(kind === 'bethesda'){
@@ -338,7 +343,7 @@ export function cityLayer({ origin, onStatus = () => {}, onFrame = null, focus =
   }
 
   function drop(k, t){
-    if(t.near) showNear(t, false);
+    showNear(t, 0);
     if(t.mesh){ scene.remove(t.mesh); t.mesh.geometry.dispose(); }
     if(t.ink){ scene.remove(t.ink); t.ink.geometry.dispose(); }
     tiles.delete(k);
@@ -358,7 +363,7 @@ export function cityLayer({ origin, onStatus = () => {}, onFrame = null, focus =
   function report(){
     let ready = 0, waiting = 0, nb = 0, nt = 0, ns = 0;
     for(const t of tiles.values()){
-      if(t.state === 'ready'){ ready++; nb += t.data.counts[0]; if(t.near){ nt += t.data.counts[1]; ns += t.data.counts[2]; } }
+      if(t.state === 'ready'){ ready++; nb += t.data.counts[0]; if(t.near) nt += t.data.counts[1]; if(t.level === 2) ns += t.data.counts[2]; }
       else if(t.state !== 'failed') waiting++;
     }
     onStatus({ tiles:ready, waiting, buildings:nb, trees:nt, statues:ns, landmarks:marks.filter(l => l.group).length });
@@ -519,7 +524,8 @@ const VIEW = { uCentre:{ value:2000 } };               // metres from the eye to
    turned to the sun (rgb, strength), the far haze, and the lamps: how far they've come on, and how many are still up. */
 const HOUR = { uTint:{ value:new THREE.Color(1, 1, 1) }, uKey:{ value:new THREE.Vector4(1, 1, 1, 1) },
                uHaze:{ value:new THREE.Color(0.86, 0.84, 0.78) }, uLamps:{ value:new THREE.Vector2(0, 1) }, uFlood:{ value:0 } };
-const FLOOD = { value:1 };                             // userData.flood on a landmark's materials: floodlit, and its glass lit from inside
+// userData.flood on a landmark's materials: how strongly it's floodlit (its glass is lit from inside too), or -1 for a roadway under its lamps
+const FLOOD = { value:1 }, BRIDGE = { value:2.2 }, ROADWAY = { value:-1 };
 const WASH_GLSL = FOCUS_GLSL + /* glsl */`
 uniform vec3 uWashSun, uTint, uHaze;
 uniform vec4 uKey;
@@ -561,10 +567,11 @@ vec3 wash(vec3 a, vec3 N, float sun){
   float haze = 0.65 * smoothstep(1.2, 3.5, d / uCentre) * smoothstep(800.0, 3000.0, d);   // what lies well beyond the view's centre
   float f = inFocus(W.xy);
   if(uFlood * uLamps.x > 0.0){                         // a landmark after dark
-    wGlow += c * vec3(0.42, 0.27, 0.13) * uLamps.x * (N.z > 0.7 ? 0.3 : 1.0);
+    wGlow += c * vec3(0.42, 0.27, 0.13) * uFlood * uLamps.x * (N.z > 0.7 ? 0.3 : 1.0);
     vec3 cell = W / vec3(3.3, 3.3, 3.75);
     wGlow += wGlass * lampsAt(cell, 0.38, max(length(fwidth(cell.xy)), fwidth(cell.z))) * lampColour(wHash(floor(cell) + 7.5)) * 0.8;
   }
+  else if(uFlood < 0.0) wGlow += vec3(0.80, 0.50, 0.22) * pow(uLamps.x, 3.0) * (0.4 + 0.6 * uLamps.y);   // as the streets are, see city-map.js
   return ghost(mix(c, uHaze, haze), f) * uTint + wGlow * f * (1.0 - haze);
 }`;
 
@@ -675,6 +682,23 @@ const inkMaterial = new THREE.ShaderMaterial({ uniforms:INK, vertexShader:INK_VE
   transparent:true, depthWrite:false, toneMapped:false, blending:THREE.CustomBlending,
   blendSrc:THREE.DstColorFactor, blendDst:THREE.ZeroFactor, blendSrcAlpha:THREE.ZeroFactor, blendDstAlpha:THREE.OneFactor });
 
+/* The strings of lamps on the bridges' cables: each a soft dot 3 m across but never under 3 pixels, so far off
+   they run together into a line of light. Drawn a little nearer than they are, clear of the cable they stand on. */
+const bulbs = new THREE.ShaderMaterial({ uniforms:{ uLamps:HOUR.uLamps, uPx:INK.uPx, uMpp:INK.uMpp }, transparent:true, depthWrite:false, visible:false,
+  vertexShader:`uniform float uPx, uMpp; varying float vDim;
+    void main(){
+      vec4 p = modelViewMatrix * vec4(position, 1.0);
+      float d = length(p.xyz), size = 3.0 / (uMpp * d);
+      p.xyz *= 1.0 - min(2.0 / d, 0.5);
+      gl_Position = projectionMatrix * p;
+      gl_PointSize = max(size, 3.0) * uPx;
+      vDim = clamp(size / 2.0, 0.6, 1.0);
+    }`,
+  fragmentShader:`uniform vec2 uLamps; varying float vDim;
+    void main(){
+      float r = length(gl_PointCoord - 0.5) * 2.0;
+      gl_FragColor = vec4(mix(vec3(0.80, 0.88, 1.0), vec3(1.0), smoothstep(0.6, 0.0, r)), smoothstep(1.0, 0.35, r) * vDim * uLamps.x * (0.4 + 0.6 * uLamps.y));
+    }` });
 const keptInk = Object.assign(inkMaterial.clone(), { uniforms:{ ...INK, uKeep:KEEP } });   // ink that ignores the focus
 
 // A mesh of ink lines: a: [A, B] per edge (float32 x 6), f: [n1, w1, n2, w2] per edge (int8 x 8, see city-worker.js).
@@ -1005,18 +1029,18 @@ function crownCards(n, seed, place){
   return geo;
 }
 
-const broadleafCrown = () => crownCards(30, 11, rnd => {
+const broadleafCrown = (n = 30, big = 1) => crownCards(n, 11, rnd => {
   const u = rnd() * 2 - 1, a = rnd() * Math.PI * 2, s = Math.sqrt(1 - u * u);
   const d = [s * Math.cos(a), s * Math.sin(a), u], k = 0.55 + 0.45 * Math.cbrt(rnd());   // mostly near the skin
   return { p:[d[0] * k * 0.72, d[1] * k * 0.72, 0.6 + d[2] * k * 0.26], normal:d,
-           size:0.34 + rnd() * 0.16, shade:(0.7 + 0.3 * k) * (0.85 + 0.15 * (u * 0.5 + 0.5)) };
+           size:(0.34 + rnd() * 0.16) * big, shade:(0.7 + 0.3 * k) * (0.85 + 0.15 * (u * 0.5 + 0.5)) };
 });
 
-const coniferCrown = () => crownCards(34, 5, rnd => {
+const coniferCrown = (n = 34, big = 1) => crownCards(n, 5, rnd => {
   const t = rnd(), a = rnd() * Math.PI * 2, k = 0.6 + 0.4 * rnd(), rad = (1 - t) * 0.8 * k;
   const n = new THREE.Vector3(Math.cos(a), Math.sin(a), 0.7).normalize();
   return { p:[Math.cos(a) * rad, Math.sin(a) * rad, 0.14 + t * 0.8], normal:n.toArray(),
-           size:0.12 + 0.24 * (1 - t), shade:(0.7 + 0.3 * k) * (0.85 + 0.15 * t) };
+           size:(0.12 + 0.24 * (1 - t)) * big, shade:(0.7 + 0.3 * k) * (0.85 + 0.15 * t) };
 });
 
 // A tapered trunk and three limbs reaching into the crown.

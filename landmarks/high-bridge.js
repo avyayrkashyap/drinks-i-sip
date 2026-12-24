@@ -30,7 +30,7 @@ export default {
     // the steel arch between its two masonry piers (x = -102.6 and 39.1): two ribs, columns up to the deck
     const [a0, a1] = [-102.6, 39.1], rise = 26, zs = 10;
     const rib = steps(a0, a1, (a1 - a0) / 24).map(x => [x, zs + rise * (1 - ((x - (a0 + a1) / 2) / ((a1 - a0) / 2)) ** 2)]);
-    for(const y of [-2.6, 2.6]) cable(k, steel, rib, y, 0.9);
+    for(const y of [-2.6, 2.6]) cable(k, steel, rib, y, 0.9, false);
     const lines = [];
     for(const x of steps(a0, a1, (a1 - a0) / 14).slice(1, -1)){
       const z = lerpPts(rib, x);

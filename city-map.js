@@ -3,7 +3,7 @@
    Manhattan and the edges of Brooklyn, Queens and the Bronx, from open data at true scale.
    Buildings, trees and their materials stream in as map tiles (tiles/, built by scripts/tiles.py).
    Terrain: AWS Terrarium elevation tiles (USGS 3DEP). Needs maplibregl on window. */
-import { cityLayer, focusPolygons, focusPaper } from './city.js';
+import { cityLayer, focusPolygons, focusPaper, FAR } from './city.js';
 import { daylight } from './daylight.js';
 
 // Lengths on the ground in metres -> line pixels at any zoom (MapLibre's 512 px tiles, at ~40.78°N).
@@ -241,6 +241,12 @@ export function cityMap(container, { view, hash = false, ...layer } = {}){
   });
   // before any tile is drawn; a background layer never fires styleimagemissing, so lazy loading isn't an option
   map.once('style.load', () => { for(const id in MATERIALS) map.addImage(id, MATERIALS[id](), { pixelRatio:2 }); });
+  // No further out than the buildings go. They're drawn within FAR metres of the view's centre, and at the tilt the city
+  // is mostly seen at (48°) the window's far corners are 1.2 of its heights past the centre and 0.85 of its widths to the
+  // side. At most 15, so a huge screen can still open on the usual view.
+  const limit = () => { const { clientWidth:w, clientHeight:h } = map.getContainer(); map.setMinZoom(Math.min(15, Math.log2(59270 * Math.hypot(1.2 * h, 0.85 * w) / FAR))); };
+  limit();
+  map.on('resize', limit);
   map.getCanvasContainer().appendChild(paper());          // under markers added later
   // The visitor's own time of day, kept up with as it passes. The sky is a pale wash fading into the haze.
   let city = null;

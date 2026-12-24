@@ -14,7 +14,7 @@
 import * as THREE from 'three';
 import { plain, kit, box, geo } from './chrysler.js';
 import { stone } from './st-patricks.js';
-import { girder, truss, sag, steps, lerpPts, hangers, viaduct } from './brooklyn-bridge.js';
+import { girder, necklace, truss, sag, steps, lerpPts, hangers, viaduct } from './brooklyn-bridge.js';
 
 const BEARING = 299.84;
 const P = [-811.5, -672.5, -372.5, -180.5, 180.5, 323.5];          // the six piers, Queens to Manhattan
@@ -44,6 +44,7 @@ export default {
     const xs = [...new Set(chain.map(p => p[0]))].sort((a, b) => a - b);
     for(const y of [-Y, Y]) panel(k, xs, top, bot, y, web);
     for(const y of [-Y, Y]) for(const [f, z] of [[top, 0], [bot, 0]]) chord(k, xs, x => f(x) + z, y, 1.4, steel);
+    for(const y of [-Y, Y]) necklace(k, chain.map(([x, z]) => [x, z + 0.7]), y);
     girder(k, xs, x => bot(x) + 1.2, x => bot(x) - 1.5, -Y - 4.5, Y + 4.5, { side:dark, top:asphalt, bottom:dark, bay:6, depth:2.7, ends:false });
     girder(k, xs, x => bot(x) + 10.5, x => bot(x) + 9.6, -Y + 1, Y - 1, { side:dark, top:asphalt, bottom:dark, bay:6, depth:0.9, ends:false });   // upper deck
     // verticals at every panel point, read as lines

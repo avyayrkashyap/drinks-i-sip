@@ -248,12 +248,12 @@ export function facade(wm, hm, ppm, paint, f0 = 0.04){
 export const plain = (hex, roughness = 0.85, metalness = 0) => new THREE.MeshStandardMaterial({ color:hex, roughness, metalness });
 export function rng(seed){ seed = seed % 2147483646 + 1; return () => (seed = (seed * 16807) % 2147483647) / 2147483647; }
 
-// Collects geometry per material and merges it into one mesh per material.
+// Collects geometry per material and merges it into one mesh (or for a points material, one set of points) per material.
 export function kit(){
   const parts = new Map();
   return {
     add(g, mat){ if(!parts.has(mat)) parts.set(mat, []); parts.get(mat).push(g.index ? g.toNonIndexed() : g); },
-    group(){ const g = new THREE.Group(); for(const [m, geos] of parts) g.add(new THREE.Mesh(mergeGeometries(geos.map(clean)), m)); return g; }
+    group(){ const g = new THREE.Group(); for(const [m, geos] of parts) g.add(new (m.isPointsMaterial ? THREE.Points : THREE.Mesh)(mergeGeometries(geos.map(clean)), m)); return g; }
   };
 }
 const clean = g => { for(const k of Object.keys(g.attributes)) if(!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k);

@@ -126,12 +126,21 @@ export function girder(k, xs, top, bot, y0, y1, { side, top:topMat, bottom, bay 
     const t = top(x), bt = bot(x), q = [[x, y0, bt], [x, y1, bt], [x, y1, t], [x, y0, bt], [x, y1, t], [x, y0, t]];
     for(const p of (s > 0 ? q : [q[0], q[2], q[1], q[3], q[5], q[4]])){ B.push(...p); BN.push(s, 0, 0); BU.push(p[1] / 8, p[2] / 8); }
   }
+  topMat.userData.road = true;                 // lit by its own lamps after dark (city.js)
   k.add(geo(S, SN, SU), side); k.add(geo(Tp, TN, TU), topMat); k.add(geo(B, BN, BU), bottom);
 }
 const norm3 = v => { const l = Math.hypot(...v) || 1; return v.map(c => c / l); };
 
-// A cable through points [[x, z], ...] at y: a square tube r across, no end caps.
-export function cable(k, mat, pts, y, r){
+// The string of lamps along a cable (or anything else through points [[x, z], ...] at y, x rising), about 12 m apart.
+// Not drawn as they are: city.js lights them after dark.
+const LAMPS = new THREE.PointsMaterial({ visible:false });
+export function necklace(k, pts, y){
+  const P = steps(pts[0][0], pts.at(-1)[0], 12).flatMap(x => [x, y, lerpPts(pts, x) + 0.5]), none = P.map(() => 0);
+  k.add(geo(P, none, none.slice(P.length / 3)), LAMPS);
+}
+// A cable through points [[x, z], ...] at y: a square tube r across, no end caps, with its lamps unless `lamps` is false.
+export function cable(k, mat, pts, y, r, lamps = true){
+  if(lamps) necklace(k, pts, y);
   const P = [], N = [], U = [];
   for(let i = 0; i + 1 < pts.length; i++){
     const [x0, z0] = pts[i], [x1, z1] = pts[i + 1], d = norm3([x1 - x0, 0, z1 - z0]), up = [-d[2], 0, d[0]];
