@@ -12,6 +12,8 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { loadLandmarks } from './landmarks/index.js';
+import { roads, lamps, LAMP } from './roads.js';
+import { glow } from './glow.js';
 
 /* Street life: traffic, signals and work zones, and the subway where it runs in the open. Each module exports
    default kit => ({ frame(v), light?(d) }): frame runs before each draw and returns true while it has something moving
@@ -33,7 +35,7 @@ export const FAR = PHONE ? 3000 : 5000;
    focus: draw only this area in full, the rest as a ghosted underdrawing (see FOCUS).
    resting(): true while the page has something over the city, so nothing need move. */
 // Metres east and north of origin on the Mercator plane, and back.
-function sceneOf([lng0, lat0]){
+export function sceneOf([lng0, lat0]){
   const [ox, oy] = mercator(lng0, lat0), s = 1 / (EARTH * Math.cos(lat0 * Math.PI / 180));   // mercator units per metre
   return { ox, oy, s,
     toScene:(lng, lat) => { const [mx, my] = mercator(lng, lat); return [(mx - ox) / s, (oy - my) / s]; },
@@ -84,6 +86,10 @@ export function cityLayer({ origin, onStatus = () => {}, onFrame = null, focus =
   for(const name of LIFE) import(`./${name}.js`).then(m => { const l = m.default(kit); l.name = name; hour && l.light?.(hour); life.push(l); map?.triggerRepaint(); })
     .catch(err => console.warn('street life', name, err));
   let hour = null, lifeAt = 0, moving = 0;
+
+  const bleed = glow(PHONE ? 4 : 5);
+  let street = null;
+  roads().then(net => { scene.add((street = streetLamps(lamps(net))).heads); map?.triggerRepaint(); }).catch(err => console.warn('no street lamps', err));
   const STILL = matchMedia('(prefers-reduced-motion: reduce)');
   // t: seconds of street time, which stops while nothing's drawn; x, y: the view's centre; mpp: metres a CSS pixel there
   function animate(now, x, y){
@@ -111,7 +117,7 @@ export function cityLayer({ origin, onStatus = () => {}, onFrame = null, focus =
     HOUR.uKey.value.set(k.r, k.g, k.b, strength);
     HOUR.uHaze.value.setRGB(h.r / t.r, h.g / t.g, h.b / t.b);   // tinted with the rest, it comes out the horizon's colour
     HOUR.uLamps.value.set(lamps, awake);
-    bulbs.visible = lamps > 0;
+    bulbs.visible = spireLamps.visible = lamps > 0;
     shade.opacity = 0.3 * strength;
     for(const [m, c] of mirrors) m.color.copy(c).multiply(t);
     for(const l of life) l.light?.(d);
@@ -243,7 +249,7 @@ export function cityLayer({ origin, onStatus = () => {}, onFrame = null, focus =
     if(next.trees) next.group.add(...plant(next.trees));
     next.group.traverse(o => {
       if(o.isMesh){ o.castShadow = !o.userData.noShadow; o.receiveShadow = true; [o.material].flat().forEach(washed); }
-      else if(o.isPoints){ o.material = bulbs; o.renderOrder = 1; }                       // a bridge's strings of lamps, over the ink
+      else if(o.isPoints){ o.material = o.userData.halo ? spireLamps : bulbs; o.renderOrder = 1; }                       // strings of lamps, over the ink
       else if(o.isLine){ o.material.color.setRGB(0.03, 0.025, 0.02); ghosted(o.material); }   // cables and hangers: already ink
     });
     try{
@@ -418,7 +424,7 @@ export function cityLayer({ origin, onStatus = () => {}, onFrame = null, focus =
       const shadowPass = renderer.shadowMap.render.bind(renderer.shadowMap);
       // Only when there are shadows to draw: asking for the range makes the page wait for the GPU, 15 ms of every frame.
       renderer.shadowMap.render = (...a) => { if(!renderer.shadowMap.needsUpdate) return; const r = gl.getParameter(gl.DEPTH_RANGE); gl.depthRange(0, 1); shadowPass(...a); gl.depthRange(r[0], r[1]); };
-      map.on('moveend', update);
+      map.on('moveend', () => { map.once('render', update); map.triggerRepaint(); });   // once it's drawn: after a jump, lastClip is still the old view
       map.on('move', () => { const now = performance.now(); if(now - lastUpdate > 300){ lastUpdate = now; update(); } });
       update();
     },
@@ -458,8 +464,12 @@ export function cityLayer({ origin, onStatus = () => {}, onFrame = null, focus =
       animate(now, vx, vy);
       onFrame?.({ scene, clip:m, toScene, map });
       renderer.resetState();
-      renderer.setViewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
+      const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight, dark = HOUR.uLamps.value.x;
+      if(street){ street.heads.visible = dark > 0; if(dark > 0) street.shine(renderer, vx, vy); }
+      renderer.setRenderTarget(null);
+      renderer.setViewport(0, 0, w, h);
       renderer.render(scene, camera);
+      if(dark > 0) bleed(renderer, w, h, 0.65 * dark ** 2);
     }
   };
 }
@@ -556,17 +566,32 @@ const VIEW = { uCentre:{ value:2000 } };               // metres from the eye to
 /* The hour (see light() and daylight.js), shared by every wash: the glaze over the whole city, the light on faces
    turned to the sun (rgb, strength), the far haze, and the lamps: how far they've come on, and how many are still up. */
 const HOUR = { uTint:{ value:new THREE.Color(1, 1, 1) }, uKey:{ value:new THREE.Vector4(1, 1, 1, 1) },
-               uHaze:{ value:new THREE.Color(0.86, 0.84, 0.78) }, uLamps:{ value:new THREE.Vector2(0, 1) }, uFlood:{ value:0 } };
-// userData.flood on a landmark's materials: how strongly it's floodlit (its glass is lit from inside too), or -1 for a roadway under its lamps
+               uHaze:{ value:new THREE.Color(0.86, 0.84, 0.78) }, uLamps:{ value:new THREE.Vector2(0, 1) }, uFlood:{ value:0 }, uBeam:{ value:new THREE.Vector3(0.42, 0.27, 0.13) } };
+// userData.flood on a landmark's materials: how strongly it's floodlit (its glass is lit from inside too), or -1 for a bridge's roadway, whose lamps roads.json hasn't got;
+// userData.beam: the floodlights' colour, if it isn't the usual amber (a lit spire)
 const FLOOD = { value:1 }, BRIDGE = { value:2.2 }, ROADWAY = { value:-1 };
-const WASH_GLSL = FOCUS_GLSL + /* glsl */`
-uniform vec3 uWashSun, uTint, uHaze;
+/* The street lamps' light, as two maps of it from above (see streetLamps): all of it, coarse, and what's round the view, fine.
+   Each holds how bright it is there, and that times the height of the ground under the lamps it comes from. */
+const STREET = { uStreet:{ value:null }, uStreetAll:{ value:null }, uStreetBox:{ value:new THREE.Vector4() }, uStreetAllBox:{ value:new THREE.Vector4() } };
+const STREET_GLSL = /* glsl */`
+uniform sampler2D uStreet, uStreetAll;
+uniform vec4 uStreetBox, uStreetAllBox;                // middle (scene metres), 1 / width, 1 / height
+const vec3 LED = vec3(1.0, 0.72, 0.42);                // the city's warm white
+vec3 streetLight(vec3 W, vec3 N){
+  vec2 p = (W.xy - uStreetBox.xy) * uStreetBox.zw, s = max(abs(p.x), abs(p.y)) < 0.46 ? texture2D(uStreet, p + 0.5).rg
+         : texture2D(uStreetAll, (W.xy - uStreetAllBox.xy) * uStreetAllBox.zw + 0.5).rg;
+  if(s.r < 0.004) return vec3(0.0);
+  float h = W.z - s.g / s.r;                           // above the street: full up to the lamps, then only what the street throws back
+  return LED * (s.r / (1.0 + 0.6 * s.r)) * (N.z > 0.5 ? smoothstep(10.0, 6.0, h) : mix(smoothstep(13.0, 5.0, h), exp(-max(h, 0.0) / 14.0), 0.35));
+}`;
+const WASH_GLSL = FOCUS_GLSL + STREET_GLSL + /* glsl */`
+uniform vec3 uWashSun, uTint, uHaze, uBeam;
 uniform vec4 uKey;
 uniform vec2 uLamps;
 uniform float uCentre, uFlood;
 vec3 wGlow = vec3(0.0);                                // lamplight, which the hour's tint doesn't dim
 float wGlass = 0.0;                                    // how much of this is a landmark's window
-float wSun = 1.0, wSunMul = 1.0, wLift = 0.0;          // the shadow map's verdict, a material's own small shadows, a graded wash
+float wSun = 1.0, wSunMul = 1.0, wLift = 0.0, wLamp = 1.0;          // the shadow map's verdict, a material's own small shadows, a graded wash, how well it takes the street lamps' light
 float wHash(vec3 p){ p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
 float wNoise(vec3 x){
   vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
@@ -577,12 +602,16 @@ const vec3 GLAZE = vec3(0.52, 0.55, 0.76);             // the shadow wash: ultra
 /* Lamplight in a grid of windows: which are lit (share of them, 0-1) in cells of whole windows. grain is how many
    windows a pixel covers; past half of one the cells double up, so far off the lights stay a sparkle of dots
    instead of shimmering or averaging out to a dull glow. */
+float lampIn(vec3 cell, float on){                      // most rooms are dim, a few bright: 0.75 on average
+  float h = wHash(cell + 0.5) / on;
+  return h < 1.0 ? 0.35 + 1.6 * h * h * h : 0.0;
+}
 float lampsAt(vec3 cell, float share, float grain){
   float l = max(log2(max(grain, 1e-4) * 2.5), 0.0), a = exp2(floor(l)), on = share * uLamps.x * uLamps.y;
   if(on <= 0.0) return 0.0;
-  return mix(step(wHash(floor(cell / a) + 0.5), on), step(wHash(floor(cell / a * 0.5) + 0.5), on), fract(l));
+  return mix(lampIn(floor(cell / a), on), lampIn(floor(cell / a * 0.5), on), fract(l));
 }
-vec3 lampColour(float h){ return mix(vec3(1.0, 0.50, 0.14), vec3(1.0, 0.76, 0.40), h); }   // tungsten, amber to pale
+vec3 lampColour(float h){ return h > 0.88 ? vec3(0.66, 0.80, 1.0) : mix(vec3(1.0, 0.52, 0.18), vec3(1.0, 0.80, 0.50), h); }   // amber to pale, and here and there a screen
 vec3 wash(vec3 a, vec3 N, float sun){
   vec3 W = cameraPosition - vViewPosition;             // the view keeps world axes, so this is the world position
   float d = length(vViewPosition), ndl = dot(N, uWashSun);
@@ -591,6 +620,7 @@ vec3 wash(vec3 a, vec3 N, float sun){
   a = max(mix(vec3(l), a, 1.15), 0.0) * vec3(1.07, 1.0, 0.86);   // a little brighter in hue, a little warmer
   float bloom = wNoise(W * 0.035), mot = wNoise(W * 0.25 + 11.0);
   vec3 c = PAPER * pow(clamp(a / PAPER, 0.003, 1.0), vec3(0.72 + 0.4 * bloom + 0.16 * mot));   // pigment pools and thins
+  vec3 pigment = c;
   c *= 0.92 + 0.1 * smoothstep(0.3, 0.5, ndl);         // a tone lighter on faces square to the sun
   c *= mix(GLAZE * (0.88 + 0.24 * bloom), uKey.rgb, lit * uKey.a);
   c = mix(c, PAPER, wLift * (0.4 + 0.6 * lit));        // a wash graded lighter toward its top, as a painter lays one
@@ -599,12 +629,13 @@ vec3 wash(vec3 a, vec3 N, float sun){
   c *= 1.0 - 0.35 * gr * (1.0 - min(dot(c, vec3(0.45)), 1.0));
   float haze = 0.65 * smoothstep(1.2, 3.5, d / uCentre) * smoothstep(800.0, 3000.0, d);   // what lies well beyond the view's centre
   float f = inFocus(W.xy);
+  if(uFlood < 0.0) wGlow += pigment * LED * 0.7 * uLamps.x * uLamps.x * (0.4 + 0.6 * uLamps.y);
+  else if(uLamps.x > 0.0) wGlow += mix(vec3(dot(pigment, vec3(0.3, 0.55, 0.15))), pigment, 0.7) * wLamp * streetLight(W, N) * uLamps.x * uLamps.x * (0.4 + 0.6 * uLamps.y);
   if(uFlood * uLamps.x > 0.0){                         // a landmark after dark
-    wGlow += c * vec3(0.42, 0.27, 0.13) * uFlood * uLamps.x * (N.z > 0.7 ? 0.3 : 1.0);
+    wGlow += c * uBeam * uFlood * uLamps.x * (N.z > 0.7 ? 0.3 : 1.0);
     vec3 cell = W / vec3(3.3, 3.3, 3.75);
-    wGlow += wGlass * lampsAt(cell, 0.38, max(length(fwidth(cell.xy)), fwidth(cell.z))) * lampColour(wHash(floor(cell) + 7.5)) * 0.8;
+    wGlow += wGlass * lampsAt(cell, 0.14 + 0.24 * wHash(vec3(floor(cell.z / 3.0), uBeam.x, 2.0)), max(length(fwidth(cell.xy)), fwidth(cell.z))) * lampColour(wHash(floor(cell) + 7.5)) * 0.8;
   }
-  else if(uFlood < 0.0) wGlow += vec3(0.80, 0.50, 0.22) * pow(uLamps.x, 3.0) * (0.4 + 0.6 * uLamps.y);   // as the streets are, see city-map.js
   return ghost(mix(c, uHaze, haze), f) * uTint + wGlow * f * (1.0 - haze);
 }`;
 
@@ -623,8 +654,8 @@ function washed(mat){
   const prev = mat.onBeforeCompile, key = mat.customProgramCacheKey();
   mat.onBeforeCompile = function(sh, r){
     prev.call(this, sh, r);
-    Object.assign(sh.uniforms, FOCUS, VIEW, HOUR, { uWashSun:{ value:SUN } }, mat.userData.keep ? { uKeep:mat.userData.keep } : {},
-                  mat.userData.flood ? { uFlood:mat.userData.flood } : {});
+    Object.assign(sh.uniforms, FOCUS, VIEW, HOUR, STREET, { uWashSun:{ value:SUN } }, mat.userData.keep ? { uKeep:mat.userData.keep } : {},
+                  mat.userData.flood ? { uFlood:mat.userData.flood } : {}, mat.userData.beam ? { uBeam:mat.userData.beam } : {});
     sh.fragmentShader = LIT(sh.fragmentShader.replace('#include <common>', '#include <common>\n' + WASH_GLSL));
   };
   mat.customProgramCacheKey = () => key + '|wash';
@@ -736,23 +767,73 @@ const inkMaterial = new THREE.ShaderMaterial({ uniforms:INK, vertexShader:INK_VE
   transparent:true, depthWrite:false, toneMapped:false, blending:THREE.CustomBlending,
   blendSrc:THREE.DstColorFactor, blendDst:THREE.ZeroFactor, blendSrcAlpha:THREE.ZeroFactor, blendDstAlpha:THREE.OneFactor });
 
-/* The strings of lamps on the bridges' cables: each a soft dot 3 m across but never under 3 pixels, so far off
-   they run together into a line of light. Drawn a little nearer than they are, clear of the cable they stand on. */
+/* The strings of lamps on the bridges' cables and up the lit spires: each a soft dot 3 m across but never under 3 pixels, so far off
+   they run together into a line of light. Drawn a little nearer than they are, clear of the cable they stand on.
+   HALO: the sprite's width in lamps, for one with a soft glow round it (spireLamps). */
 const bulbs = new THREE.ShaderMaterial({ uniforms:{ uLamps:HOUR.uLamps, uPx:INK.uPx, uMpp:INK.uMpp }, transparent:true, depthWrite:false, visible:false,
+  defines:{ HALO:'1.0' },
   vertexShader:`uniform float uPx, uMpp; varying float vDim;
     void main(){
       vec4 p = modelViewMatrix * vec4(position, 1.0);
       float d = length(p.xyz), size = 3.0 / (uMpp * d);
-      p.xyz *= 1.0 - min(2.0 / d, 0.5);
+      p.xyz *= 1.0 - min(3.0 / d, 0.5);
       gl_Position = projectionMatrix * p;
-      gl_PointSize = max(size, 3.0) * uPx;
+      gl_PointSize = max(size, 3.0) * uPx * HALO;
       vDim = clamp(size / 2.0, 0.6, 1.0);
     }`,
   fragmentShader:`uniform vec2 uLamps; varying float vDim;
     void main(){
-      float r = length(gl_PointCoord - 0.5) * 2.0;
-      gl_FragColor = vec4(mix(vec3(0.80, 0.88, 1.0), vec3(1.0), smoothstep(0.6, 0.0, r)), smoothstep(1.0, 0.35, r) * vDim * uLamps.x * (0.4 + 0.6 * uLamps.y));
+      float r = length(gl_PointCoord - 0.5) * 2.0 * HALO, halo = HALO > 1.0 ? 0.05 * pow(max(1.0 - r / HALO, 0.0), 2.0) : 0.0;
+      gl_FragColor = vec4(mix(vec3(0.80, 0.88, 1.0), vec3(1.0), smoothstep(0.6, 0.0, r)), max(smoothstep(1.0, 0.35, r) * vDim, halo) * uLamps.x * (0.4 + 0.6 * uLamps.y));
     }` });
+const spireLamps = Object.assign(bulbs.clone(), { uniforms:bulbs.uniforms, defines:{ HALO:'8.0' } });
+
+/* The street lamps (roads.js: x, y, ground, power each), as one set of points used twice: seen from above, each spreads its light
+   over the maps every wash is lit by (STREET); and in the view, each is the glint of its head. */
+function streetLamps(list){
+  const g = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(list, 4));
+  g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e5);
+  const pools = new THREE.ShaderMaterial({ uniforms:{ uBox:{ value:null }, uSize:{ value:1 } }, depthTest:false, depthWrite:false, toneMapped:false,
+    blending:THREE.CustomBlending, blendSrc:THREE.OneFactor, blendDst:THREE.OneFactor,
+    vertexShader:`attribute vec4 position4; uniform vec4 uBox; uniform float uSize; varying vec2 vLamp;
+      void main(){ gl_Position = vec4((position.xy - uBox.xy) * uBox.zw * 2.0, 0.0, 1.0); gl_PointSize = 90.0 * uSize; vLamp = vec2(position4.w, position.z); }`,
+    fragmentShader:`varying vec2 vLamp;
+      void main(){ float d = length(gl_PointCoord - 0.5) * 2.0, e = vLamp.x * pow(1.0 + pow(d * 45.0 / ${LAMP.height.toFixed(1)}, 2.0), -1.5) * max(1.0 - d * d * d * d, 0.0); gl_FragColor = vec4(e, e * vLamp.y, 0.0, 1.0); }` });
+  g.setAttribute('position4', g.attributes.position);
+  const above = new THREE.Scene().add(Object.assign(new THREE.Points(g, pools), { frustumCulled:false })), camera = new THREE.Camera();
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for(let i = 0; i < list.length; i += 4){ x0 = Math.min(x0, list[i]); x1 = Math.max(x1, list[i]); y0 = Math.min(y0, list[i + 1]); y1 = Math.max(y1, list[i + 1]); }
+  const map = (w, h) => new THREE.WebGLRenderTarget(w, h, { type:THREE.HalfFloatType, format:THREE.RGFormat, depthBuffer:false });
+  const COARSE = PHONE ? 16 : 10, SIDE = PHONE ? 1024 : 2048, w = x1 - x0 + 200, h = y1 - y0 + 200;
+  const all = map(Math.ceil(w / COARSE), Math.ceil(h / COARSE)), here = map(SIDE, SIDE);
+  STREET.uStreetAllBox.value.set((x0 + x1) / 2, (y0 + y1) / 2, 1 / w, 1 / h);
+  let drawn = false;
+  function draw(renderer, target, box, metresPerPixel){
+    pools.uniforms.uBox.value = box; pools.uniforms.uSize.value = 1 / metresPerPixel;
+    renderer.setRenderTarget(target); renderer.setClearColor(0, 0); renderer.clear(); renderer.render(above, camera);
+  }
+  const heads = new THREE.Points(g, new THREE.ShaderMaterial({ uniforms:{ uLamps:HOUR.uLamps, uPx:INK.uPx, uMpp:INK.uMpp, ...FOCUS }, transparent:true, depthWrite:false, toneMapped:false,
+    blending:THREE.CustomBlending, blendSrc:THREE.OneFactor, blendDst:THREE.OneFactor,
+    vertexShader:FOCUS_GLSL + `uniform float uPx, uMpp; uniform vec2 uLamps; varying float vDim;
+      void main(){
+        vec4 p = modelViewMatrix * vec4(position.xy, position.z + ${(LAMP.height - 0.1).toFixed(1)}, 1.0);
+        float d = length(p.xyz), size = 0.7 / (uMpp * d);
+        vDim = clamp(size, 0.0, 1.0) * uLamps.x * uLamps.x * (0.4 + 0.6 * uLamps.y) * inFocus(position.xy);
+        gl_Position = vDim < 0.03 ? vec4(2.0, 2.0, 2.0, 1.0) : projectionMatrix * vec4(p.xyz * (1.0 - min(2.6 / d, 0.5)), 1.0);
+        gl_PointSize = max(size, 1.5) * 2.0 * uPx;
+      }`,
+    fragmentShader:`varying float vDim; void main(){ float r = length(gl_PointCoord - 0.5) * 2.0; gl_FragColor = vec4(vec3(1.0, 0.88, 0.66) * smoothstep(1.0, 0.2, r) * vDim, 0.0); }` }));
+  heads.frustumCulled = false;
+  return { heads, shine(renderer, x, y){
+    if(!drawn){ drawn = true; STREET.uStreetAll.value = all.texture; draw(renderer, all, STREET.uStreetAllBox.value, COARSE); }
+    // the fine map: as wide as the view needs, and drawn again only once that has changed or moved a good way
+    const box = STREET.uStreetBox.value, wide = 2 ** Math.ceil(Math.log2(Math.min(Math.max(VIEW.uCentre.value, 250), 2000))) * 2;
+    if(STREET.uStreet.value && box.z === 1 / wide && Math.max(Math.abs(x - box.x), Math.abs(y - box.y)) < wide * 0.12) return;
+    box.set(x, y, 1 / wide, 1 / wide);
+    STREET.uStreet.value = here.texture;
+    draw(renderer, here, box, wide / SIDE);
+  } };
+}
 const inkInstanced = Object.assign(inkMaterial.clone(), { uniforms:INK });
 const keptInk = Object.assign(inkMaterial.clone(), { uniforms:{ ...INK, uKeep:KEEP } });   // ink that ignores the focus
 
@@ -782,7 +863,7 @@ function landmarkInk(group){
   const v = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()], e1 = new THREE.Vector3(), e2 = new THREE.Vector3();
   const q = x => Math.round(x * 50);
   group.traverse(o => {
-    if(!o.isMesh || o.isInstancedMesh || [o.material].flat().some(x => x.alphaMap || x.alphaTest > 0 || x.transparent)) return;
+    if(!o.isMesh || o.isInstancedMesh || o.userData.noInk || [o.material].flat().some(x => x.alphaMap || x.alphaTest > 0 || x.transparent)) return;
     m.multiplyMatrices(inv, o.matrixWorld);
     const pos = o.geometry.attributes.position, index = o.geometry.index, n = index ? index.count : pos.count;
     const ids = new Map(), P = [], edges = new Map();
@@ -874,6 +955,12 @@ float box(vec2 p, vec2 a, vec2 b, vec2 w){ return band(p.x, a.x, b.x, w.x) * ban
 const vec3 INK = vec3(0.02, 0.018, 0.016);
 const vec3 AWNING[5] = vec3[5](vec3(0.05, 0.20, 0.09), vec3(0.45, 0.05, 0.035), vec3(0.04, 0.11, 0.30), vec3(0.55, 0.32, 0.04), vec3(0.03, 0.03, 0.03));
 
+// How much of an office floor is lit: some are at work or being cleaned, most have gone home. Far off, where a pixel holds floors, their average.
+float floorShare(float j, float seed, float grain){
+  float h = h21(vec2(j, seed * 77.0)), base = 0.7 + 0.6 * fract(seed * 5.3);
+  return base * mix(h > 0.72 ? 0.85 : h > 0.4 ? 0.22 : 0.05, 0.33, smoothstep(0.2, 0.6, grain));
+}
+
 Facade facade(vec3 N){
   Facade o;
   o.n = N; o.sun = 1.0; o.glow = vec3(0.0);
@@ -942,8 +1029,9 @@ Facade facade(vec3 N){
     vec3 c = mix(g, wall * 1.2, spand * mix(0.3, 0.8, near));
     c = mix(c, INK, max(mull * 0.75, lobby ? 0.0 : 0.6 * band(ly, 0.8, 0.86, aa.y)) * near);
     o.color = c;
-    float on = lobby ? uLamps.x : lampsAt(vec3(k / 3.0, j, seed * 255.0), 0.12 + 0.5 * fract(seed * 5.3), max(aa.x / bw / 3.0, aa.y / fh));   // whole offices at a time
-    o.glow = mix(vec3(1.0, 0.62, 0.26), vec3(0.86, 0.84, 0.58), fract(seed * 3.7)) * on * 0.75 * (1.0 - spand) * (1.0 - mull * near);
+    float on = lobby ? uLamps.x : lampsAt(vec3(k / 3.0, j, seed * 255.0), floorShare(j, seed, aa.y / fh), max(aa.x / bw / 3.0, aa.y / fh));   // whole offices at a time
+    vec3 white = mix(vec3(1.0, 0.72, 0.42), vec3(0.82, 0.92, 1.0), smoothstep(0.5, 0.8, fract(seed * 3.7 + 0.35 * near * (h21(vec2(floor(k / 9.0), j)) - 0.5))));   // warm or cool, by the tenant
+    o.glow = white * on * 0.7 * mix(0.75, 0.3 + 0.95 * smoothstep(0.15, 0.95, ly / hs), near) * (1.0 - spand) * (1.0 - mull * near);   // brightest up by the ceiling's lights
     return o;
   }
 
@@ -984,13 +1072,20 @@ Facade facade(vec3 N){
     o.sun *= 1.0 - box(wc, vec2(-hw.x - 0.08, -hw.y - 0.1 - 0.06 * drop.y), vec2(hw.x + 0.08, -hw.y - 0.1), aa);
   }
   if(cornice) o.sun *= 1.0 - band(p.y, H - cor.y - cor.x * drop.y, H, aa.y);
+  vec3 signs = vec3(0.0);
   if(kind == 1.0 && inBay)                             // a shop's sign or awning, in a sign painter's colours
-    c = mix(c, AWNING[int(h21(vec2(floor(k / 2.0), seed)) * 4.99)], band(ly, hs - 0.95, hs - 0.3, aa.y));
+  {
+    float sign = band(ly, hs - 0.95, hs - 0.3, aa.y);
+    vec3 hue = AWNING[int(h21(vec2(floor(k / 2.0), seed)) * 4.99)];
+    c = mix(c, hue, sign);
+    signs = sign * uLamps.x * (hue * 1.2 + 0.03) * step(0.3, h21(vec2(floor(k / 2.0), seed + 3.0)));   // most of them lit
+  }
 
   // after dark: some windows lit, more in some buildings than others, the shops nearly all, and the street lamps on the lowest storeys
-  float share = kind == 1.0 ? 0.9 : kind == 2.0 ? 0.0 : 0.18 + 0.4 * fract(seed * 5.3), grain = max(aa.x / bw, aa.y / fh);
-  vec3 lamp = uLamps.x > 0.0 && inBay ? lampsAt(vec3(k, j, seed * 255.0), share, grain) * lampColour(h21(vec2(k, j + seed * 31.0))) : vec3(0.0);
-  o.glow = lamp * cov * far * 1.3 + c * vec3(1.0, 0.62, 0.28) * uLamps.x * (0.4 + 0.6 * uLamps.y) * exp(-max(p.y, 0.0) / 8.0) * (street ? 1.0 : 0.25);
+  float grain = max(aa.x / bw, aa.y / fh), share = kind == 1.0 ? 0.9 : kind == 2.0 ? 0.0 : style > 5.5 ? floorShare(j, seed, aa.y / fh) : 0.14 + 0.3 * fract(seed * 5.3), tone = h21(vec2(k, j + seed * 31.0));
+  vec3 lamp = uLamps.x > 0.0 && inBay ? lampsAt(vec3(k, j, seed * 255.0), share, grain) * (style > 5.5 ? mix(vec3(1.0, 0.74, 0.44), vec3(0.84, 0.93, 1.0), step(0.65, fract(seed * 3.7))) : lampColour(tone)) : vec3(0.0);
+  if(kind == 1.0) lamp = lamp * 0.6 + vec3(1.0, 0.80, 0.55) * 0.5 * step(0.001, lamp.r);      // shops are lit to be seen
+  o.glow = lamp * cov * far * 1.3 + signs;
 
   // the opening: a dark wash in an inked frame
   vec3 col = c;
@@ -1010,7 +1105,13 @@ Facade facade(vec3 N){
     vec2 r = aa * 1.4;                                  // the frame: an inked rim ~1.4 px wide
     float frame = 1.0 - box(wc, -hw + r, hw - r, aa);
     col = mix(c, mix(g, INK, max(bars * det, frame * 0.85)), win);
-    o.glow = mix(o.glow, lamp * (0.7 + 0.3 * wc.y / hw.y) * (1.0 - max(bars * det, frame * 0.85)), win * (1.0 - far));
+    float up = wc.y / hw.y, blind = 1.0 - 1.7 * fract(tone * 17.0);                      // lit from the ceiling, and many with a blind part way down or a curtain drawn in
+    vec3 room = lamp * (0.75 + 0.35 * up);
+    if(kind == 0.0){
+      room *= mix(1.0, 0.5, max(smoothstep(blind - 0.03, blind + 0.03, up), fract(tone * 29.0) < 0.4 ? smoothstep(0.55, 0.62, abs(wc.x) / hw.x) : 0.0) * det);
+      room *= 1.0 - 0.45 * det * smoothstep(0.1, -0.5, up) * step(0.45, fract(wc.x * 0.9 + tone * 9.0));   // furniture against the light
+    }
+    o.glow = mix(o.glow, room * (1.0 - max(bars * det, frame * 0.85)), win * (1.0 - far));
   }
   if(far > 0.0) col = mix(col, mix(c, vec3(0.05, 0.055, 0.075), cov * 0.8), far);
 
@@ -1151,7 +1252,7 @@ function leafMaterials(needles){
   const map = leafTexture(needles);
   const mat = new THREE.MeshStandardMaterial({ map, alphaTest:0.5, vertexColors:true, color:new THREE.Color(1.3, 1.3, 1.0) });   // a sunnier green
   mat.shadowSide = THREE.DoubleSide;
-  mat.onBeforeCompile = sh => cards(sh, CAM);
+  mat.onBeforeCompile = sh => { cards(sh, CAM); sh.fragmentShader = sh.fragmentShader.replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n wLamp = 0.45;'); };   // leaves swallow most of it
   washed(mat);
   const depth = new THREE.MeshDepthMaterial({ depthPacking:THREE.RGBADepthPacking, map, alphaTest:0.5 });
   depth.onBeforeCompile = sh => cards(sh, LIGHT);

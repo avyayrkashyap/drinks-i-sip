@@ -12,10 +12,10 @@ import * as THREE from 'three';
 const ROT = -28.9 * Math.PI / 180;
 const H = 472.4;
 
-/* ---- kit (each landmark file carries its own copy so it stands alone) ---- */
+/* ---- kit (one-vanderbilt.js and 270-park.js borrow it) ---- */
 // Extrude a CCW ring (grid metres) from z0 to z1. aF = (metres along this wall, height, wall length, part);
 // caps get aF = (u, v, 0, -1 top / -2 bottom) and the shader paints them as roofs.
-function prism(o, ring, z0, z1, part, caps = 1){
+export function prism(o, ring, z0, z1, part, caps = 1){
   let a = 0;
   ring.forEach(([x, y], i) => { const [x2, y2] = ring[(i + 1) % ring.length]; a += x * y2 - x2 * y; });
   if(a < 0) ring = ring.slice().reverse();
@@ -33,7 +33,7 @@ function prism(o, ring, z0, z1, part, caps = 1){
     }
   }
 }
-function mesh(o, mat){
+export function mesh(o, mat){
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(o.p, 3));
   g.setAttribute('normal', new THREE.Float32BufferAttribute(o.n, 3));
@@ -42,7 +42,7 @@ function mesh(o, mat){
 }
 // MeshStandardMaterial whose colour, roughness, metalness and sky reflection come from facade(aF, world normal, world eye dir).
 // There is no environment map, so glass mirrors a painted sky as emissive light.
-function facadeMaterial(key, glsl){
+export function facadeMaterial(key, glsl){
   const m = new THREE.MeshStandardMaterial();
   m.onBeforeCompile = sh => {
     sh.vertexShader = sh.vertexShader

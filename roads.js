@@ -53,3 +53,40 @@ export function lamp(node, group, t){
   const c = (((t - node.signal) % 90) + 90) % 90, [from, to] = CYCLE.green[group];
   return c >= from && c < to ? 0 : c >= to && c < to + CYCLE.yellow ? 1 : 2;
 }
+
+/* Where the street lamps stand along an edge: [metres along, side (1 right, -1 left), power, ...]. Avenues have them down
+   both kerbs, a side street one kerb and then the other, and there's one by each junction. Laid out by rule, as the city
+   publishes no map of them; everything that's lit by them or draws them goes by lamps(), so it all agrees. */
+export const LAMP = { height:8.6, reach:2.6, back:0.6 };    // a cobra-head's height and arm, and how far behind the kerb its post is
+function lampsOn(e){
+  const from = e.s0 + 4, run = e.len - e.s1 - 4 - from, out = [];
+  if(e.inner || run < 6) return out;
+  const both = e.cls && (e.cls < 3 || e.L + e.R > 13), gap = e.cls ? 32 : 45, n = Math.max(1, Math.round(run / gap)), power = e.cls && e.cls < 4 ? 1 : 0.9;
+  for(let i = 0; i <= n; i++){
+    if(both) out.push(from + run * i / n, 1, power, from + run * Math.min(i + 0.5, n) / n, -1, power);
+    else out.push(from + run * i / n, i % 2 ? -1 : 1, power);
+  }
+  return out;
+}
+/* Every lamp there is: x, y and the ground's z under its head, then its power. Where streets meet, or two carriageways share a
+   median, one lamp serves both: none stands within 12 m of another. Leaves each edge's own in edge.lamps, as lampsOn has them. */
+export function lamps(net){
+  if(net.lamps) return net.lamps;
+  const out = [], p = {}, taken = new Map(), C = 12, [sx, sy] = [-1726, -2702];   // Times Square, where the signs light the street like day
+  for(const e of net.edges){
+    e.lamps = [];
+    for(let i = 0, l = lampsOn(e); i < l.length; i += 3){
+      at(e, l[i], l[i + 1] * ((l[i + 1] > 0 ? e.R : e.L) + LAMP.back - LAMP.reach), p);
+      const cx = Math.floor(p.x / C), cy = Math.floor(p.y / C);
+      let clear = true;
+      for(let a = cx - 1; a <= cx + 1 && clear; a++) for(let b = cy - 1; b <= cy + 1 && clear; b++)
+        for(const k of taken.get(a * 1e5 + b) || []) if(Math.hypot(out[k] - p.x, out[k + 1] - p.y) < C) clear = false;
+      if(!clear) continue;
+      const c = cx * 1e5 + cy;
+      (taken.get(c) || taken.set(c, []).get(c)).push(out.length);
+      out.push(p.x, p.y, p.z, l[i + 2] * (1 + 1.5 * Math.exp(-(((p.x - sx) / 60) ** 2 + ((p.y - sy) / 220) ** 2))));
+      e.lamps.push(l[i], l[i + 1], l[i + 2]);
+    }
+  }
+  return net.lamps = Float32Array.from(out);
+}

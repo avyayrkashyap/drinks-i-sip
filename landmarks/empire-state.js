@@ -12,6 +12,7 @@
    toward 34th Street, origin on the tower axis; the group turns them to true east/north. */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mastLamps } from './one-wtc.js';
 
 const GRID = 28.94 * Math.PI / 180;      // the lot's street frontages run 28.94° off east (footprint)
 const FLOOR = 3.73;                      // 1,250 ft over 102 storeys
@@ -30,6 +31,9 @@ export default {
     const steel = new THREE.MeshStandardMaterial({ color:0xa9aeb3, roughness:0.45 });
     const alu = new THREE.MeshStandardMaterial({ color:0xc4c8cc, roughness:0.4 });
     const stone = new THREE.MeshStandardMaterial({ color:0xcdc4b3, roughness:0.85 });
+    for(const m of [mast, alu, steel]) m.userData.beam = { value:new THREE.Vector3(1.9, 1.75, 1.35) };   // the mast and antenna, floodlit white after dark
+    const crown = Object.assign(tower.clone(), { onBeforeCompile:tower.onBeforeCompile });   // the 72nd floor up, floodlit from the setbacks
+    crown.userData.beam = { value:new THREE.Vector3(1.45, 1.3, 0.95) };
     const k = kit();
     const T = { bay:BAY, vz:FLOOR, snap:true };
     const block = (ring, z0, z1, mat = tower, o = T, bottom = false) => {
@@ -50,13 +54,13 @@ export default {
     block(cross(35.75, 20.45, 24.95, 14.1, 35.75), 80.8, 95.5);        // 21st-25th
     block(shaft(28.2, 20.55, 8.5, 14.5, 34.9), 95.5, 114.9);           // 25th-30th
     block(shaft(28.2, 20.55, 8.5, 14.5), 114.9, 266.5);                // the shaft, 30th-72nd
-    block(shaft(26.2, 18.35, 10.4, 14.05), 266.5, 299.2);              // 72nd-81st
-    block(chamfer(22.45, 14.5, 1.8), 299.2, 315.4);                    // 81st-85th
-    block(chamfer(21.1, 13.25, 1.4), 315.4, 322.7);                    // 86th-floor observatory
-    block(chamfer(16.65, 10.2, 1.9), 322.7, 327.7);                    // mooring-mast base, stepping in
-    block(chamfer(13.5, 9.6, 1.5), 327.7, 331.2);
-    block(chamfer(10.4, 8.8, 0.8), 331.2, 333.4);
-    block(chamfer(9.2, 7.6, 0.6), 333.4, 336.2);
+    block(shaft(26.2, 18.35, 10.4, 14.05), 266.5, 299.2, crown);       // 72nd-81st
+    block(chamfer(22.45, 14.5, 1.8), 299.2, 315.4, crown);             // 81st-85th
+    block(chamfer(21.1, 13.25, 1.4), 315.4, 322.7, crown);             // 86th-floor observatory
+    block(chamfer(16.65, 10.2, 1.9), 322.7, 327.7, crown);             // mooring-mast base, stepping in
+    block(chamfer(13.5, 9.6, 1.5), 327.7, 331.2, crown);
+    block(chamfer(10.4, 8.8, 0.8), 331.2, 333.4, crown);
+    block(chamfer(9.2, 7.6, 0.6), 333.4, 336.2, crown);
 
     // The mast: a fluted aluminium-and-glass drum braced by four buttresses that step in as they rise.
     const M = { bay:1.2, vz:FLOOR };
@@ -71,6 +75,7 @@ export default {
     k.add(frustum(0.33, 0.05, 434.7, 443.2, 6), steel);
 
     const g = k.group();
+    g.add(mastLamps(382.5, 442.5));
     g.rotation.z = -GRID;
     return new THREE.Group().add(g);
   }

@@ -10,7 +10,7 @@
    Everything is instanced, and placed again for what's around the view whenever that has moved 100 m. */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { roads, at, lamp } from './roads.js';
+import { roads, at, lamp, lamps, LAMP } from './roads.js';
 
 const LEGIBLE = 0.5;                                   // metres a pixel past which a signal head is under 2 px: draw nothing
 const ARMS = [4.6, 6.1, 7.6];                          // the city's mast arms: 15, 20 and 25 ft
@@ -55,6 +55,12 @@ function mast(L){
   return { drawn, fine, near, tall:true, slim:0.36 };
 }
 
+// a street lamp: its post behind the kerb, to the right of the traffic, and a cobra-head reaching out over the road
+function post(){
+  const { height:h, reach:r } = LAMP, drawn = [box(0.7, 0.3, 0.14, 0.3 - r, 0, h, GREY)];
+  return { drawn, slim:0.3, tall:true, fine:[bar(0.17, 0.14, [0, 0, 0], [0, 0, 0.9], GREY), bar(0.1, 0.07, [0, 0, 0.9], [0, 0, h - 1], GREY),
+    bar(0.05, 0.045, [0, 0, h - 1.1], [-0.5 * r, 0, h - 0.1], GREY, 4), bar(0.045, 0.04, [-0.5 * r, 0, h - 0.1], [0.6 - r, 0, h + 0.03], GREY, 4)] };
+}
 const cone = () => ({ slim:0.3, drawn:[box(0.38, 0.38, 0.05, 0, 0, 0.025, DARK), bar(0.15, 0.035, [0, 0, 0.05], [0, 0, 0.85], ORANGE, 12)],
   body:[box(0.38, 0.38, 0.05, 0, 0, 0.025, DARK), ...rings([[0.15, 0.05, ORANGE], [0.106, 0.35, WHITE], [0.084, 0.5, ORANGE], [0.073, 0.58, WHITE], [0.059, 0.68, ORANGE], [0.035, 0.85, ORANGE], [0, 0.851]])] });
 const barrel = () => ({ slim:0.54, drawn:[bar(0.3, 0.24, [0, 0, 0], [0, 0, 1], ORANGE, 12)],
@@ -133,9 +139,6 @@ export default kit => {
   kit.scene.add(all);
 
   const paint = new THREE.MeshStandardMaterial({ vertexColors:true });
-  paint.onBeforeCompile = sh => { sh.fragmentShader = sh.fragmentShader.replace('#include <roughnessmap_fragment>',   // under the street lamps after dark
-    '#include <roughnessmap_fragment>\n wGlow = diffuseColor.rgb * vec3(1.0, 0.62, 0.28) * uLamps.x * (0.4 + 0.6 * uLamps.y) * 0.8;'); };
-  paint.customProgramCacheKey = () => 'furniture';
   kit.lifted(kit.washed(paint));
 
   /* Many of one thing: the painted body and its ink, sharing their places. drawn: the parts that are inked; fine: those too
@@ -151,7 +154,7 @@ export default kit => {
     all.add(mesh, lines);
     return { mesh, lines, cap, slim, n:0, few:body.reduce((n, g) => n + g.attributes.position.count, 0) };
   }
-  const things = { mast0:stock(mast(ARMS[0]), 300), mast1:stock(mast(ARMS[1]), 300), mast2:stock(mast(ARMS[2]), 300),
+  const things = { post:stock(post(), 1800), mast0:stock(mast(ARMS[0]), 300), mast1:stock(mast(ARMS[1]), 300), mast2:stock(mast(ARMS[2]), 300),
                    cone:stock(cone(), 1200), barrel:stock(barrel(), 240), barricade:stock(barricade(), 100), sign:stock(sign(), 80), dig:stock(dig(), 120), chimney:stock(chimney(), 50) };
   const kinds = Object.values(things);
 
@@ -176,7 +179,7 @@ export default kit => {
   const lenses = dots(2700, { aFace:2, aLit:1 }, lensMaterial(kit), 3), steam = dots(50 * PUFFS, { aPuff:1 }, steamMaterial(kit), 2);
 
   let net = null, cx = Infinity, cy = 0, lit = [], stacks = [];
-  roads().then(n => { net = n; kit.redraw(); }).catch(err => console.warn('furniture: no roads', err));
+  roads().then(n => { lamps(net = n); kit.redraw(); }).catch(err => console.warn('furniture: no roads', err));
   const o = {}, q = {};
 
   /* ---------------------------------------------------------------- SIGNALS */
@@ -318,7 +321,11 @@ export default kit => {
     const far = new Map(net.near(x, y, REACH).map(i => [i, Math.hypot(net.edges[i].pts[0] - x, net.edges[i].pts[1] - y)]));
     const near = [...far.keys()].filter(i => far.get(i) < REACH + 50).sort((a, b) => far.get(a) - far.get(b));
     signals(near);
-    for(const i of near) if(net.edges[i].work) work(i);
+    for(const i of near){
+      const e = net.edges[i], l = e.lamps;
+      for(let j = 0; j < l.length; j += 3){ at(e, l[j], l[j + 1] * ((l[j + 1] > 0 ? e.R : e.L) + LAMP.back), o); stand('post', o.x, o.y, o.z, o.dx * l[j + 1], o.dy * l[j + 1]); }
+      if(e.work) work(i);
+    }
     for(const k of kinds){ k.mesh.count = k.lines.count = k.n; k.mesh.visible = k.lines.visible = k.n > 0; k.mesh.instanceMatrix.needsUpdate = true; }
     const { position, aPuff } = steam.geometry.attributes;
     stacks.forEach((p, i) => { for(let j = 0; j < PUFFS; j++){ position.setXYZ(i * PUFFS + j, ...p); aPuff.setX(i * PUFFS + j, j / PUFFS + i * 0.37); } });

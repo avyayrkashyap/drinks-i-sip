@@ -39,8 +39,8 @@ export function sunAt(date, [lat, lng]){
    takes it too); tint: what the whole city is glazed with; key: the light on faces turned to the sun (after dark,
    the moon) and how strongly it shows; lamps: how far the lights have come on. */
 const HOURS = [
-  { at:-12, sky:'#141c3e', horizon:'#38406c', tint:'#5a689c', key:'#c4d2ff', strength:0.55, lamps:1 },     // night
-  { at:-6,  sky:'#2f3d72', horizon:'#a5788c', tint:'#7a80b0', key:'#ffd9cf', strength:0,    lamps:1 },     // dusk: the light changes hands
+  { at:-12, sky:'#0b1029', horizon:'#3d3850', tint:'#343c5e', key:'#c4d2ff', strength:0.45, lamps:1 },     // night: the haze holds the city's own glow
+  { at:-6,  sky:'#2b376a', horizon:'#a0707f', tint:'#666c9c', key:'#ffd9cf', strength:0,    lamps:1 },     // dusk: the light changes hands
   { at:-1,  sky:'#7d92b8', horizon:'#f0ab82', tint:'#c3aab4', key:'#ffc49a', strength:0.45, lamps:0.6 },   // sunset
   { at:5,   sky:'#a9c3d8', horizon:'#f6d5ae', tint:'#f2dcc8', key:'#ffe0b4', strength:0.9,  lamps:0.12 },  // golden hour
   { at:15,  sky:'#c3d5e0', horizon:'#f3ede1', tint:'#ffffff', key:'#ffffff', strength:1,    lamps:0 }];    // day

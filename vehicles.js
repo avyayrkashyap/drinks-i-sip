@@ -312,7 +312,7 @@ export default ({ HOUR, washed, lifted, inkShape }) => {
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vLit;')
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-        wGlow = vLit + diffuseColor.rgb * vec3(1.0, 0.70, 0.38) * uLamps.x * (0.4 + 0.6 * uLamps.y) * 0.55;   // the street lamps, as on the shopfronts`);
+        wGlow = vLit;`);
   };
   material.customProgramCacheKey = () => 'vehicle';
   lifted(washed(material));

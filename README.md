@@ -40,7 +40,8 @@ lawns and the Hangman's Elm. A landmark can stand in for the city's buildings (`
 records near it (`hide.statues`, metres). The city keeps the visitor's own time of day (`daylight.js`): their clock and
 their time zone's city, which the browser gives without asking, say where the sun stands in their sky, and that sets
 the light, the shadows and the sky; after dusk the windows, shops, street lamps, bridges and landmarks light up, and in the
-small hours fewer windows stay lit and the streets dim. Add `?at=21:30` to the address to see another hour; `node scripts/daylight.test.mjs` checks the sun.
+small hours fewer windows stay lit and the streets dim. The street light comes from some 76,000 lamps `roads.js` lays out
+along the streets by rule: `city-map.js` draws the pool under each, `city.js` lights whatever stands near them, and `glow.js` lets what's bright bleed a little. Add `?at=21:30` to the address to see another hour; `node scripts/daylight.test.mjs` checks the sun.
 
 The streets are alive (`traffic.js`, `vehicles.js`, `furniture.js`, `subway.js`, each a module `city.js` hands a small kit
 and calls before every frame). `scripts/roads.py` builds `roads.json`, the network they all share: lanes, parking, bus and

@@ -31,6 +31,8 @@ export default {
     const roof = new THREE.MeshStandardMaterial({ color:0x5d5f62, roughness:0.9 });
     const trim = new THREE.MeshStandardMaterial({ color:0xdfe3e6, roughness:0.3 });
     const dark = new THREE.MeshStandardMaterial({ color:0x6a7076, roughness:0.5, side:THREE.DoubleSide });
+    const spire = dark.clone(), beacon = trim.clone();                    // floodlit a cool white after dark
+    spire.userData.beam = { value:new THREE.Vector3(3.2, 3.6, 3.4) }; beacon.userData.beam = { value:new THREE.Vector3(1.5, 1.7, 1.6) };
     const k = kit();
 
     // Podium on the footprint (BIN 1088469), CCW.
@@ -78,20 +80,27 @@ export default {
 
     // The spire, measured off photographs against the 124.3 m total.
     // ponytail: solid octagonal mast and drums standing in for the lattice and its antenna platforms.
-    k.add(frustum(2.0, 2.0, ROOF, 452, 8), dark);
-    k.add(frustum(4.2, 4.2, 452, 458, 8), dark);                         // platform ring where the cables meet
-    k.add(frustum(1.1, 1.1, 458, 530, 8), dark);
-    for(const z of [469, 481.7, 494.6, 507, 519.7]) k.add(frustum(2.3, 2.3, z - 0.75, z + 0.75, 8), dark);
-    k.add(frustum(1.3, 1.3, 530, 535, 8), trim);                         // beacon housing
-    k.add(frustum(1.3, 0.05, 535, TIP, 8), trim);
+    k.add(frustum(2.0, 2.0, ROOF, 452, 8), spire);
+    k.add(frustum(4.2, 4.2, 452, 458, 8), spire);                         // platform ring where the cables meet
+    k.add(frustum(1.1, 1.1, 458, 530, 8), spire);
+    for(const z of [469, 481.7, 494.6, 507, 519.7]) k.add(frustum(2.3, 2.3, z - 0.75, z + 0.75, 8), spire);
+    k.add(frustum(1.3, 1.3, 530, 535, 8), beacon);                         // beacon housing
+    k.add(frustum(1.3, 0.05, 535, TIP, 8), beacon);
     for(let i = 0; i < 8; i++){ const a = (i + 0.5) / 8 * 2 * Math.PI, c = Math.cos(a), s = Math.sin(a);
       k.add(rod([21.5 * c, 21.5 * s, 424.5], [3 * c, 3 * s, 453], 0.12, 4), dark); }
 
     const g = k.group();
+    g.add(mastLamps(459, 541.5));
     g.rotation.z = -GRID;
     return new THREE.Group().add(g);
   }
 };
+
+// A glowing line of lamps up a mast from z0 to z1 at (x, y), lit after dark: spireLamps in city.js.
+export function mastLamps(z0, z1, x = 0, y = 0){
+  const n = Math.round((z1 - z0) / 1.5) + 1, P = Array.from({ length:n }, (_, i) => new THREE.Vector3(x, y, z0 + i * 1.5));
+  return Object.assign(new THREE.Points(new THREE.BufferGeometry().setFromPoints(P)), { userData:{ halo:true } });
+}
 
 /* ---------------------------------------------------------------- facades (metres, y up from the tile's foot) */
 function paintGlass(R){

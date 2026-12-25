@@ -7,7 +7,7 @@ const SLUGS = [
   'central-park-tower', 'steinway-tower', '432-park', 'one57', '220-cps', '53w53',
   'st-patricks', 'trinity-church', 'st-john-divine', 'riverside-church',
   'met-museum', 'amnh', 'guggenheim',
-  'chrysler', 'woolworth', '30-rock', 'grand-central', 'metlife', 'seagram', 'un-secretariat',
+  'chrysler', 'woolworth', '30-rock', 'grand-central', 'metlife', 'seagram', 'un-secretariat', 'one-vanderbilt', '270-park',
   'hearst-tower', 'dakota', '8-spruce', '56-leonard', '33-thomas', 'nypl', 'municipal-building',
   'hudson-yards', 'oculus', '911-memorial', 'little-island', 'times-square', 'washington-square',
   'brooklyn-bridge', 'manhattan-bridge', 'williamsburg-bridge', 'queensboro-bridge', 'george-washington-bridge', 'rfk-hell-gate', 'high-bridge'];

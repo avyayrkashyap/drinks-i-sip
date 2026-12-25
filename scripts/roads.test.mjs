@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 globalThis.fetch = async url => ({ ok:true, json:async () => JSON.parse(readFileSync(new URL(url), 'utf8')) });
-const { roads, at, lamp } = await import('../roads.js');
+const { roads, at, lamp, lamps } = await import('../roads.js');
 const net = await roads(), p = {};
 
 for(const [i, e] of net.edges.entries()){
@@ -23,6 +23,16 @@ assert(p.x === 3 && p.y === 50 && p.z === 2.5);
 for(const [x, y] of [[-2361, -4383], [-2320, -4309], [-2280, -4236]]){
   const e = net.near(x, y, 30).map(i => net.edges[i]).filter(e => e.cls === 2 && !e.inner && e.f.length > 1).sort((a, b) => Math.hypot(at(a, a.len / 2, 0).x - x, at(a, a.len / 2, 0).y - y) - Math.hypot(at(b, b.len / 2, 0).x - x, at(b, b.len / 2, 0).y - y))[0];
   assert(e.bike[0] < e.park[0] && e.park[0] < e.f[0], `6 Av at ${x}, ${y}: kerb, bikes, parked cars, traffic`);
+}
+
+// street lamps: every one a real place, none within 12 m of another, and each edge's own add up to them all
+const all = lamps(net), seen = new Map();
+assert(all.length / 4 > 50000 && all.every(Number.isFinite), 'the city is lit');
+assert.equal(net.edges.reduce((n, e) => n + e.lamps.length / 3, 0), all.length / 4);
+for(let i = 0; i < all.length; i += 4){
+  const cx = Math.floor(all[i] / 12), cy = Math.floor(all[i + 1] / 12);
+  for(let a = cx - 1; a <= cx + 1; a++) for(let b = cy - 1; b <= cy + 1; b++) for(const k of seen.get(a + '/' + b) || []) assert(Math.hypot(all[k] - all[i], all[k + 1] - all[i + 1]) > 11.99, 'one lamp to a corner');
+  const c = cx + '/' + cy; (seen.get(c) || seen.set(c, []).get(c)).push(i);
 }
 
 const node = net.nodes.find(n => n.signal !== null);

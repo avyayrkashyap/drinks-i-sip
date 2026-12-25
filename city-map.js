@@ -3,9 +3,10 @@
    Manhattan and the edges of Brooklyn, Queens and the Bronx, from open data at true scale.
    Buildings, trees and their materials stream in as map tiles (tiles/, built by scripts/tiles.py).
    Terrain: AWS Terrarium elevation tiles (USGS 3DEP), the rivers flattened by terrain.js. Needs maplibregl on window. */
-import { cityLayer, focusPolygons, focusPaper, FAR } from './city.js';
+import { cityLayer, focusPolygons, focusPaper, sceneOf, FAR } from './city.js';
 import { daylight } from './daylight.js';
 import { terrain } from './terrain.js';
+import { roads, lamps, LAMP } from './roads.js';
 
 // Lengths on the ground in metres -> line pixels at any zoom (MapLibre's 512 px tiles, at ~40.78°N).
 const m = v => ['interpolate',['exponential',2],['zoom'], 0,['*',v,1 / 59270], 24,['*',v,2 ** 24 / 59270]];
@@ -24,6 +25,7 @@ const AREA = [[-74.03,40.695],[-73.94,40.69],[-73.935,40.735],[-73.90,40.745],[-
   [-73.895,40.87],[-73.91,40.885],[-73.935,40.885],[-74.0,40.80],[-74.03,40.74],[-74.03,40.695]];   // = scripts/tiles.py
 // the one modelled bridge reaching outside AREA; the East and Harlem River ones are inside it, where OSM roads aren't drawn
 const GWB = [[-73.985,40.843],[-73.935,40.843],[-73.935,40.86],[-73.985,40.86],[-73.985,40.843]];
+const PARK = [[-73.9819,40.7681],[-73.9582,40.8003],[-73.9493,40.7969],[-73.9730,40.7644],[-73.9819,40.7681]];   // Central Park
 // the East River between its modelled bridges' ends, whose footpaths would lie on the water under them
 const EAST_RIVER = [[-74.006,40.713],[-73.996,40.7165],[-73.987,40.7195],[-73.973,40.721],[-73.967,40.7625],[-73.935,40.752],[-73.958,40.706],[-73.984,40.6965],[-73.992,40.6965],[-74.006,40.713]];
 
@@ -167,8 +169,32 @@ const EDGES = [
   { id:'crosswalk-sides', type:'line', ...ST, filter:['all', kind('zebra'), ['!=',['get','m'],'zebra']],
     paint:{ 'line-color':PAINT, 'line-width':m(0.3), 'line-gap-width':m(4) } },
 ];
-// After dark the lamps' light lies over the paint and hides it, so it's drawn once more on top: see light()
-const LIT = [...LINES, ...EDGES].map(l => ({ ...l, id:l.id + '-lit', layout:{ ...l.layout, visibility:'none' } }));
+/* After dark: the pool of light under every street lamp (roads.js), as map tiles drawn here when they're first asked for.
+   Each falls off as a lamp's light on flat ground does, with its height over its distance. */
+const POOL = 45, SPRITE = 128;                          // metres out to where a pool has faded away, and the drawing of one
+let pool = null;
+async function poolTile(z, x, y){
+  const all = lamps(await roads());
+  if(!pool){
+    pool = new OffscreenCanvas(SPRITE, SPRITE);
+    const g = pool.getContext('2d'), img = g.createImageData(SPRITE, SPRITE);
+    for(let i = 0; i < SPRITE * SPRITE; i++){
+      const d = Math.hypot(i % SPRITE - SPRITE / 2 + 0.5, Math.floor(i / SPRITE) - SPRITE / 2 + 0.5) / (SPRITE / 2);
+      img.data.set([255, 188, 112, 255 * 0.48 * (1 + (d * POOL / LAMP.height) ** 2) ** -1.5 * Math.max(0, 1 - d ** 4)], i * 4);
+    }
+    g.putImageData(img, 0, 0);
+  }
+  const N = 512, { ox, oy, s } = sceneOf(ORIGIN), k = N * 2 ** z, r = POOL * s * k, g = new OffscreenCanvas(N, N).getContext('2d');
+  g.globalCompositeOperation = 'lighter';               // where pools overlap, their light adds up
+  for(let i = 0; i < all.length; i += 4){
+    const px = (ox + all[i] * s) * k - x * N, py = (oy - all[i + 1] * s) * k - y * N;
+    if(px < -r || py < -r || px > N + r || py > N + r) continue;
+    for(let power = all[i + 3]; power > 0.05; power -= 1){ g.globalAlpha = Math.min(power, 1); g.drawImage(pool, px - r, py - r, 2 * r, 2 * r); }
+  }
+  return g.canvas.transferToImageBitmap();
+}
+// The lamps' light lies over the paint and hides it, so it's drawn once more on top: see light()
+const WORN = 0.45, LIT = [...LINES, ...EDGES].map(l => ({ ...l, id:l.id + '-lit', layout:{ ...l.layout, visibility:'none' } }));
 
 /* view: MapLibre camera options; hash: keep the view in the URL; the rest goes to cityLayer
    (onStatus, onFrame, focus: e.g. MANHATTAN, to draw only that area in full). Returns the map. */
@@ -184,6 +210,7 @@ export function cityMap(container, { view, hash = false, ...layer } = {}){
     if(!data) throw new Error('no elevation tile ' + url);
     return { data };
   });
+  maplibregl.addProtocol('lamps', async ({ url }) => ({ data:await poolTile(...url.match(/\d+/g).map(Number)) }));
   const map = new maplibregl.Map({
     container, ...view, hash, fadeDuration:0,           // no labels to fade, and it would redraw for 0.3 s after every frame of traffic
     maxPitch:80, canvasContextAttributes:{ antialias:!COARSE },
@@ -197,6 +224,7 @@ export function cityMap(container, { view, hash = false, ...layer } = {}){
         dem:{ type:'raster-dem', encoding:'terrarium', tileSize:256, maxzoom:15,
               tiles:['terrain://{z}/{x}/{y}'],
               attribution:'Elevation: USGS 3DEP via AWS Terrain Tiles' },
+        lamps:{ type:'raster', tileSize:512, minzoom:13, maxzoom:16, tiles:['lamps://{z}/{x}/{y}'], bounds:[-74.03, 40.69, -73.89, 40.885] },
         // roadbeds, sidewalks, medians and crosswalks (streets/, built by scripts/streets.py)
         streets:{ type:'vector', minzoom:13, maxzoom:16, bounds:[-74.03, 40.69, -73.89, 40.885],
                   tiles:[new URL('streets/', location.href).href + '{z}/{x}/{y}.pbf'],   // braces added after URL(), so they stay unencoded
@@ -269,15 +297,19 @@ export function cityMap(container, { view, hash = false, ...layer } = {}){
           { id:'focus-fade', type:'fill', source:'focus', filter:['==',['get','kind'],'out'],
             paint:{ 'fill-color':'#f3ede1', 'fill-opacity':0.85 } },
           { id:'focus-paper', type:'raster', source:'faded', paint:{ 'raster-fade-duration':0 } }] : []),
-        // The hour: a glaze over all of the ground, then the street lamps shining above it (see light()). Avenues
-        // are whitest and widest, side streets amber; the wide soft one is light spilling on the sidewalks.
+        // The hour: a glaze over all of the ground, then the street lamps shining above it (see light()): a pool under
+        // each, or beyond the surveyed area, a glow along the street.
         { id:'dusk', type:'background', paint:{ 'background-color':'#000', 'background-opacity':0 } },
-        ...[['lamp-spill', 2.6, 1.3, '#ff9d3c', '#ff9d3c'], ['lamplight', 1.25, 0.6, '#ffe2ab', '#ffbe68']].map(([id, wide, blur, avenue, street]) => ({
-          id, type:'line', source:'omt', 'source-layer':'transportation', minzoom:12,
-          filter:['all', ['!',['has','brunnel']], ['in',['get','class'],['literal',[...AVENUES, 'minor','service']]]],
+        { id:'lamplight', type:'line', source:'omt', 'source-layer':'transportation', minzoom:12,
+          filter:['all', ['!',['has','brunnel']], ['in',['get','class'],['literal',[...AVENUES, 'minor']]], ['!',['within',{ type:'Polygon', coordinates:[AREA] }]]],
           layout:{ 'line-cap':'round', 'line-join':'round' },
-          paint:{ 'line-color':['match',['get','class'], AVENUES,avenue, street], 'line-opacity':0,
-                  'line-width':m(['*',ROAD_WIDTH,wide]), 'line-blur':m(['*',ROAD_WIDTH,blur]) } })),
+          paint:{ 'line-color':'#ffcc8a', 'line-opacity':0, 'line-width':m(['*',ROAD_WIDTH,1.8]), 'line-blur':m(['*',ROAD_WIDTH,1.2]) } },
+        // the river goes darker than the streets, and Central Park's paths have a lamp every 35 m
+        { id:'night-water', type:'fill', source:'omt', 'source-layer':'water', paint:{ 'fill-color':'#070b1c', 'fill-opacity':0 } },
+        ...[['park-glow', { 'line-width':m(18), 'line-blur':m(17) }], ['park-lamps', { 'line-width':m(2.2), 'line-dasharray':[0, 16] }]].map(([id, paint]) => ({
+          id, type:'line', source:'omt', 'source-layer':'transportation', minzoom:13, filter:['all', ['==',['get','class'],'path'], ['within',{ type:'Polygon', coordinates:[PARK] }]],
+          layout:{ 'line-cap':'round' }, paint:{ 'line-color':'#ffcb85', 'line-opacity':0, ...paint } })),
+        { id:'pools', type:'raster', source:'lamps', layout:{ visibility:'none' }, paint:{ 'raster-fade-duration':0 } },
         ...LIT,
         ...(focus ? [                                     // out of focus, the lamps go under night-coloured paper
           { id:'night-fade', type:'fill', source:'focus', filter:['==',['get','kind'],'out'], paint:{ 'fill-color':'#56618a', 'fill-opacity':0 } },
@@ -300,22 +332,26 @@ export function cityMap(container, { view, hash = false, ...layer } = {}){
   let city = null;
   const css = c => `rgb(${c.map(v => Math.round(v * 255))})`;
   const light = () => {
-    const d = daylight(), low = Math.min(...d.tint), glaze = 1 - low;
+    const d = daylight(), ground = d.tint.map(t => t * (1 - 0.25 * d.lamps ** 3)), low = Math.min(...ground), glaze = 1 - low;   // after dark, darker than the walls, for the lamps to light
     map.setSky({ 'sky-color':css(d.sky), 'horizon-color':css(d.horizon), 'fog-color':css(d.horizon),
                  'sky-horizon-blend':0.6, 'horizon-fog-blend':1, 'fog-ground-blend':0.55 });
     map.getContainer().style.background = css(d.horizon);         // haze where the land runs out, short of the horizon
     map.setPaintProperty('shade', 'hillshade-illumination-direction', d.azimuth);
     // the hour's tint as a see-through colour that does to the ground's average what multiplying by it would
-    map.setPaintProperty('dusk', 'background-color', css(d.tint.map((t, i) => glaze && [0.8, 0.79, 0.7][i] * (t - low) / glaze)));
+    map.setPaintProperty('dusk', 'background-color', css(ground.map((t, i) => glaze && [0.8, 0.79, 0.7][i] * (t - low) / glaze)));
     map.setPaintProperty('dusk', 'background-opacity', glaze);
     const lamps = d.lamps ** 3 * (0.4 + 0.6 * d.awake);           // busiest while people are out, never quite off
-    map.setPaintProperty('lamplight', 'line-opacity', near(0.9 * lamps, 0.8 * lamps, 0.65 * lamps, 0.6 * lamps));   // up close the road shows through
+    map.setPaintProperty('lamplight', 'line-opacity', 0.4 * lamps);
+    map.setLayoutProperty('pools', 'visibility', lamps > 0.02 ? 'visible' : 'none');
+    map.setPaintProperty('pools', 'raster-opacity', lamps);
+    map.setPaintProperty('park-lamps', 'line-opacity', 0.85 * lamps);
+    map.setPaintProperty('park-glow', 'line-opacity', 0.3 * lamps);
+    map.setPaintProperty('night-water', 'fill-opacity', 0.55 * lamps);
     for(const { id, type, paint } of LIT){
       const o = type + '-opacity', full = paint[o] ?? 1;
       map.setLayoutProperty(id, 'visibility', lamps > 0.02 ? 'visible' : 'none');
-      map.setPaintProperty(id, o, full === 1 ? lamps : full.map((v, i) => i > 1 && i % 2 === 0 ? v * lamps : v));   // the values of a step, not its stops
+      map.setPaintProperty(id, o, full === 1 ? lamps * WORN : full.map((v, i) => i > 1 && i % 2 === 0 ? v * lamps * WORN : v));   // the values of a step, not its stops
     }
-    map.setPaintProperty('lamp-spill', 'line-opacity', 0.45 * lamps);
     if(focus){ map.setPaintProperty('night-fade', 'fill-opacity', 0.85 * lamps); map.setPaintProperty('night-paper', 'raster-opacity', lamps); }
     city?.light(d);
   };
