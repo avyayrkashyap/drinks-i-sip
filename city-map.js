@@ -191,7 +191,7 @@ async function poolTile(z, x, y){
     if(px < -r || py < -r || px > N + r || py > N + r) continue;
     for(let power = all[i + 3]; power > 0.05; power -= 1){ g.globalAlpha = Math.min(power, 1); g.drawImage(pool, px - r, py - r, 2 * r, 2 * r); }
   }
-  return g.canvas.transferToImageBitmap();
+  return createImageBitmap(g.canvas);                    // not transferToImageBitmap: Safari doesn't premultiply that, and every pool's faint edge comes out at full strength
 }
 // The lamps' light lies over the paint and hides it, so it's drawn once more on top: see light()
 const WORN = 0.45, LIT = [...LINES, ...EDGES].map(l => ({ ...l, id:l.id + '-lit', layout:{ ...l.layout, visibility:'none' } }));
