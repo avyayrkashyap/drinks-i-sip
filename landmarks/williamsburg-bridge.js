@@ -34,7 +34,7 @@ export default {
                                   [-312.8, 1.4], [316.2, 1.2], [417.2, 2.4], [518.2, 3.2], [618.2, 4.0], [719.2, 5.5], [820.2, 6.3], [921.2, 6.4], [1021.2, 7.6], [1097.2, 8.6]], x) - 0.6;
     const top = x => { const ax = Math.abs(x);
       return ax <= T ? 53.3 - 3 * (x / T) ** 2 : ax <= A + AL ? 50.3 - 4 * (ax - T) / (A + AL - T) :
-             x < 0 ? lerpPts([[-992.8, 15.8], [-A - AL, 44]], x) : lerpPts([[A + AL, 44], [1097.2, 8.6]], x); };
+             x < 0 ? lerpPts([[-992.8, 15.8], [-A - AL, 46.3]], x) : lerpPts([[A + AL, 46.3], [1097.2, 8.6]], x); };
 
     const xs = steps(-A - AL, A + AL, 9).concat([-T, T, -A, A]).sort((a, b) => a - b);
     girder(k, xs, top, x => top(x) - 12.2, -18, 18, { side, top:asphalt, bottom:dark, bay:6.1, depth:12.2 });

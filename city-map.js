@@ -10,7 +10,10 @@ import { terrain } from './terrain.js';
 // Lengths on the ground in metres -> line pixels at any zoom (MapLibre's 512 px tiles, at ~40.78°N).
 const m = v => ['interpolate',['exponential',2],['zoom'], 0,['*',v,1 / 59270], 24,['*',v,2 ** 24 / 59270]];
 const ST = { source:'streets', 'source-layer':'street' }, kind = k => ['==',['get','kind'],k];
-const PAINT = '#f7f2e6';                                  // street paint: the paper left bare
+const PT = { source:'streets', 'source-layer':'paint' }, PAINT = '#f7f2e6';   // street paint: the paper left bare
+// Paint too thin to show at a distance comes in as the map zooms, in steps at whole zooms: each tile of ground is drawn
+// once at whatever zoom it's first seen and kept, so a smooth ramp would leave neighbours unlike.
+const near = (...o) => ['step',['zoom'], o[0], 17,o[1], 18,o[2], 19,o[3]];
 const INK = '#3a2f27';
 // typical NYC roadbeds, in metres, by OSM class
 const ROAD_WIDTH = ['match',['get','class'], 'motorway',22, 'trunk',18, 'primary',16, 'secondary',13, 'tertiary',11, 'minor',9, 'service',5, 6];
@@ -21,6 +24,8 @@ const AREA = [[-74.03,40.695],[-73.94,40.69],[-73.935,40.735],[-73.90,40.745],[-
   [-73.895,40.87],[-73.91,40.885],[-73.935,40.885],[-74.0,40.80],[-74.03,40.74],[-74.03,40.695]];   // = scripts/tiles.py
 // the one modelled bridge reaching outside AREA; the East and Harlem River ones are inside it, where OSM roads aren't drawn
 const GWB = [[-73.985,40.843],[-73.935,40.843],[-73.935,40.86],[-73.985,40.86],[-73.985,40.843]];
+// the East River between its modelled bridges' ends, whose footpaths would lie on the water under them
+const EAST_RIVER = [[-74.006,40.713],[-73.996,40.7165],[-73.987,40.7195],[-73.973,40.721],[-73.967,40.7625],[-73.935,40.752],[-73.958,40.706],[-73.984,40.6965],[-73.992,40.6965],[-74.006,40.713]];
 
 // The ground as watercolour washes, painted on canvases as the style loads: a base colour that pools
 // darker and thins lighter in soft blotches, a few hard-edged blooms where a wash dried unevenly,
@@ -29,7 +34,7 @@ const GWB = [[-73.985,40.843],[-73.935,40.843],[-73.935,40.86],[-73.985,40.86],[
 // contrast to hide the repeat; world-scaled washes would need the ground drawn in three.js instead.
 let seed = 7;
 const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
-function surface(base, { size = 512, blotch = 0.12, blooms = 3, grain = 12, streaks = 0, pool = '70,45,40' } = {}){
+function surface(base, { size = 512, blotch = 0.12, blooms = 3, tide = 1, grain = 12, streaks = 0, pool = '70,45,40' } = {}){
   const c = document.createElement('canvas'), g = c.getContext('2d');
   c.width = c.height = size;
   g.fillStyle = base; g.fillRect(0, 0, size, size);
@@ -46,8 +51,8 @@ function surface(base, { size = 512, blotch = 0.12, blooms = 3, grain = 12, stre
     for(let k = 0; k < 24; k++){ const t = k / 24 * Math.PI * 2, q = r * (0.75 + 0.4 * rnd()); pts.push([x + Math.cos(t) * q, y + Math.sin(t) * q]); }
     wrap(() => {
       g.beginPath(); pts.forEach(([px, py], k) => k ? g.lineTo(px, py) : g.moveTo(px, py)); g.closePath();
-      g.fillStyle = 'rgba(255,252,240,0.10)'; g.fill();
-      g.strokeStyle = `rgba(${pool},0.16)`; g.lineWidth = 2; g.stroke();
+      g.fillStyle = `rgba(255,252,240,${0.10 * tide})`; g.fill();
+      g.strokeStyle = `rgba(${pool},${0.16 * tide})`; g.lineWidth = 2; g.stroke();
     });
   }
   g.lineCap = 'round';
@@ -102,7 +107,7 @@ function hatch(size = 32){                                // painted median: dia
   return g.getImageData(0, 0, size, size);
 }
 const MATERIALS = {
-  asphalt:()=>surface('#b1aaa4', { blotch:0.14, blooms:4 }),   // roadbeds: a warm grey wash with a little violet
+  asphalt:()=>surface('#b1aaa4', { blotch:0.14, blooms:4, tide:0 }),   // roadbeds: a warm grey wash with a little violet; its patches are drawn at true size, below
   lot:()=>surface('#c3baa9'),
   'park-asphalt':()=>surface('#d0c6b1', { blotch:0.1 }),     // Central Park's paths
   concrete:()=>surface('#e9ddcb', { blotch:0.1, grain:8 }),  // sidewalks and raised islands: barely tinted paper
@@ -111,6 +116,8 @@ const MATERIALS = {
   grass:()=>surface('#b6c78a', { blotch:0.16, blooms:5, grain:14, pool:'60,80,30' }),
   wood:()=>surface('#91ac70', { blotch:0.18, blooms:4, grain:16, pool:'40,65,30' }),
   water:()=>surface('#a5c1cb', { blotch:0.14, blooms:2, grain:10, streaks:14, pool:'40,70,110' }),
+  'bus-lane':()=>surface('#b98474', { blotch:0.16, grain:18 }),    // red and green paint, worn thin by the traffic
+  'bike-lane':()=>surface('#a3b79b', { blotch:0.14, grain:16, pool:'60,80,60' }),
   hatch
 };
 
@@ -136,6 +143,33 @@ function outOfFocus(polys, corners){
     { type:'Feature', properties:{ kind:'in' }, geometry:{ type:'MultiPolygon', coordinates:polys } }] };
 }
 
+// Paint on the road, in the order it goes down: LINES under the medians, EDGES over them.
+const LINES = [
+  // lane lines: 3 m dashes, 9 m apart. The rest is solid
+  { id:'lane-lines', type:'line', ...PT, filter:kind('lane'),
+    paint:{ 'line-color':PAINT, 'line-width':m(0.15), 'line-dasharray':[20, 60], 'line-opacity':near(0.3, 0.6, 0.85, 0.95) } },
+  { id:'solid-lines', type:'line', ...PT, filter:kind('solid'),
+    paint:{ 'line-color':PAINT, 'line-width':m(0.12), 'line-opacity':near(0.2, 0.45, 0.75, 0.9) } },
+  { id:'stop-bars', type:'line', ...PT, filter:kind('stop'),
+    paint:{ 'line-color':PAINT, 'line-width':m(0.5), 'line-opacity':near(0.6, 0.85, 0.95, 0.95) } },
+  { id:'arrows', type:'fill', ...PT, filter:kind('arrow'), minzoom:17, paint:{ 'fill-color':PAINT, 'fill-opacity':near(0, 0.7, 0.9, 0.95) } },
+  { id:'bus-only', type:'line', ...PT, filter:kind('text'), minzoom:17,
+    paint:{ 'line-color':PAINT, 'line-width':m(0.15), 'line-opacity':near(0, 0.5, 0.85, 0.95) } },
+  { id:'centre-lines', type:'line', ...PT, filter:kind('centre'),
+    paint:{ 'line-color':'#dcb24a', 'line-width':m(0.13), 'line-gap-width':m(0.17), 'line-opacity':near(0.45, 0.7, 0.9, 1) } },
+];
+const EDGES = [
+  { id:'painted-median-edges', type:'line', ...ST, filter:kind('hatch'),
+    paint:{ 'line-color':PAINT, 'line-width':m(0.15), 'line-offset':m(0.1) } },
+  // continental crosswalks: 0.6 m bars, 0.6 m apart, across a 4 m wide crossing; ladders add the side lines
+  { id:'crosswalks', type:'line', ...ST, filter:['all', kind('zebra'), ['!=',['get','m'],'lines']],
+    paint:{ 'line-color':PAINT, 'line-width':m(4), 'line-dasharray':[0.15, 0.15] } },
+  { id:'crosswalk-sides', type:'line', ...ST, filter:['all', kind('zebra'), ['!=',['get','m'],'zebra']],
+    paint:{ 'line-color':PAINT, 'line-width':m(0.3), 'line-gap-width':m(4) } },
+];
+// After dark the lamps' light lies over the paint and hides it, so it's drawn once more on top: see light()
+const LIT = [...LINES, ...EDGES].map(l => ({ ...l, id:l.id + '-lit', layout:{ ...l.layout, visibility:'none' } }));
+
 /* view: MapLibre camera options; hash: keep the view in the URL; the rest goes to cityLayer
    (onStatus, onFrame, focus: e.g. MANHATTAN, to draw only that area in full). Returns the map. */
 // Phones and tablets get a smaller drawing budget: iOS ends a tab that holds too much graphics memory,
@@ -151,7 +185,7 @@ export function cityMap(container, { view, hash = false, ...layer } = {}){
     return { data };
   });
   const map = new maplibregl.Map({
-    container, ...view, hash,
+    container, ...view, hash, fadeDuration:0,           // no labels to fade, and it would redraw for 0.3 s after every frame of traffic
     maxPitch:80, canvasContextAttributes:{ antialias:!COARSE },
     pixelRatio:Math.min(devicePixelRatio, COARSE ? 2 : 3),
     attributionControl:{ compact:true, customAttribution:'NYC Open Data: DoITT 3D Building Model, LPC, PLUTO, NYC Parks Forestry and Monuments' },
@@ -166,7 +200,7 @@ export function cityMap(container, { view, hash = false, ...layer } = {}){
         // roadbeds, sidewalks, medians and crosswalks (streets/, built by scripts/streets.py)
         streets:{ type:'vector', minzoom:13, maxzoom:16, bounds:[-74.03, 40.69, -73.89, 40.885],
                   tiles:[new URL('streets/', location.href).href + '{z}/{x}/{y}.pbf'],   // braces added after URL(), so they stay unencoded
-                  attribution:'Streets: NYC Planimetric Database, OpenStreetMap' },
+                  attribution:'Streets: NYC Planimetric Database, OpenStreetMap, NYC DOT, MTA' },
         ...(focus && { focus:{ type:'geojson', data:outOfFocus(focus, faded.coordinates) }, faded:{ type:'image', ...faded },
                      'faded-night':{ type:'image', ...focusPaper(layer.focus, ORIGIN, [86, 97, 138]) } })
       },
@@ -192,13 +226,14 @@ export function cityMap(container, { view, hash = false, ...layer } = {}){
           paint:{ 'line-color':'#3f4a2a', 'line-width':hair(0.9), 'line-opacity':0.5 } },
         // beyond the surveyed area, OSM centre lines at typical NYC roadbed widths
         { id:'roads', type:'line', source:'omt', 'source-layer':'transportation',
-          filter:['all', ['!=',['get','brunnel'],'tunnel'], ['!=',['get','class'],'path'], ['!',['within',{ type:'Polygon', coordinates:[AREA] }]],
+          filter:['all', ['==',['geometry-type'],'LineString'], ['!=',['get','brunnel'],'tunnel'], ['!=',['get','class'],'path'], ['!',['within',{ type:'Polygon', coordinates:[AREA] }]],
                   ['!',['all', ['==',['get','brunnel'],'bridge'], ['within',{ type:'Polygon', coordinates:[GWB] }]]]],   // landmarks/ draws its deck
           layout:{ 'line-cap':'round', 'line-join':'round' },
           paint:{ 'line-color':'#b1aaa4', 'line-width':m(ROAD_WIDTH) } },
         // park paths from OSM, under the surveyed ones so those win where both exist
         { id:'paths', type:'line', source:'omt', 'source-layer':'transportation',
-          filter:['all', ['==',['get','class'],'path'], ['!=',['get','brunnel'],'tunnel']],
+          filter:['all', ['==',['get','class'],'path'], ['!=',['get','brunnel'],'tunnel'],
+                  ['!',['all', ['==',['get','brunnel'],'bridge'], ['within',{ type:'Polygon', coordinates:[EAST_RIVER] }]]]],
           layout:{ 'line-cap':'round', 'line-join':'round' },
           paint:{ 'line-color':['match',['get','surface'], 'unpaved','#d6c39c', '#d0c6b1'],
                   'line-width':m(['match',['get','subclass'], 'bridleway',3.5, 'steps',2.5, 2.2]) } },
@@ -207,23 +242,29 @@ export function cityMap(container, { view, hash = false, ...layer } = {}){
         { id:'sidewalks', type:'fill', ...ST, filter:kind('walk'), paint:{ 'fill-pattern':'concrete' } },
         { id:'park-paths', type:'fill', ...ST, filter:kind('path'), paint:{ 'fill-pattern':'park-asphalt' } },
         { id:'roadbeds', type:'fill', ...ST, filter:kind('road'), paint:{ 'fill-pattern':'asphalt' } },
+        // the asphalt's age: a darker band down each lane where cars drip and stop, dug up and patched, manholes and grates
+        { id:'wear', type:'line', ...PT, filter:kind('wear'),
+          paint:{ 'line-color':'#4f4550', 'line-opacity':near(0.05, 0.09, 0.11, 0.11), 'line-width':m(1.5), 'line-blur':m(1) } },
+        { id:'patches', type:'fill', ...PT, filter:kind('patch'),
+          paint:{ 'fill-color':['match',['get','m'], 'dark','#6d6468', '#d8d0c6'], 'fill-opacity':near(0.12, 0.24, 0.3, 0.3) } },
+        { id:'patch-seams', type:'line', ...PT, filter:kind('patch'), minzoom:17,
+          paint:{ 'line-color':INK, 'line-width':m(0.07), 'line-opacity':near(0, 0.2, 0.35, 0.45) } },
+        { id:'bus-lanes', type:'fill', ...PT, filter:kind('bus'), paint:{ 'fill-pattern':'bus-lane' } },
+        { id:'bike-lanes', type:'fill', ...PT, filter:kind('bike'), paint:{ 'fill-pattern':'bike-lane' } },
+        { id:'grates', type:'line', ...PT, filter:kind('grate'), minzoom:17,
+          paint:{ 'line-color':INK, 'line-width':m(0.6), 'line-opacity':near(0, 0.3, 0.5, 0.6) } },
+        { id:'covers', type:'line', ...PT, filter:kind('cover'), minzoom:17, layout:{ 'line-cap':'round' },
+          paint:{ 'line-color':'#5d5254', 'line-width':m(0.75), 'line-opacity':near(0, 0.4, 0.6, 0.7) } },
         // the roadbed's wash pooling darker along its edge, and the curb inked over it
         { id:'gutters', type:'line', ...ST, filter:kind('road'),
           paint:{ 'line-color':'#6e5f5a', 'line-opacity':0.22, 'line-width':m(1.2), 'line-offset':m(0.6), 'line-blur':m(0.6) } },
         { id:'curbs', type:'line', ...ST, filter:kind('road'),
           paint:{ 'line-color':INK, 'line-width':hair(1.1), 'line-opacity':['interpolate',['linear'],['zoom'], 13,0.25, 16,0.7] } },
+        ...LINES,
         { id:'painted-medians', type:'fill', ...ST, filter:kind('hatch'), paint:{ 'fill-pattern':'hatch' } },
-        { id:'painted-median-edges', type:'line', ...ST, filter:kind('hatch'),
-          paint:{ 'line-color':PAINT, 'line-width':m(0.15), 'line-offset':m(0.1) } },
         { id:'islands', type:'fill', ...ST, filter:kind('island'), paint:{ 'fill-pattern':'concrete' } },
         { id:'verges', type:'fill', ...ST, filter:kind('verge'), paint:{ 'fill-pattern':'grass' } },
-        // continental crosswalks: 0.6 m bars, 0.6 m apart, across a 4 m wide crossing; ladders add the side lines
-        { id:'crosswalks', type:'line', ...ST, filter:['all', kind('zebra'), ['!=',['get','m'],'lines']],
-          paint:{ 'line-color':PAINT, 'line-width':m(4), 'line-dasharray':[0.15, 0.15] } },
-        { id:'crosswalk-sides', type:'line', ...ST, filter:['all', kind('zebra'), ['!=',['get','m'],'zebra']],
-          paint:{ 'line-color':PAINT, 'line-width':m(0.3), 'line-gap-width':m(4) } },
-        { id:'centre-lines', type:'line', ...ST, filter:kind('centre'),
-          paint:{ 'line-color':'#dcb24a', 'line-width':m(0.12), 'line-gap-width':m(0.12) } },
+        ...EDGES,
         ...(focus ? [
           { id:'focus-fade', type:'fill', source:'focus', filter:['==',['get','kind'],'out'],
             paint:{ 'fill-color':'#f3ede1', 'fill-opacity':0.85 } },
@@ -237,6 +278,7 @@ export function cityMap(container, { view, hash = false, ...layer } = {}){
           layout:{ 'line-cap':'round', 'line-join':'round' },
           paint:{ 'line-color':['match',['get','class'], AVENUES,avenue, street], 'line-opacity':0,
                   'line-width':m(['*',ROAD_WIDTH,wide]), 'line-blur':m(['*',ROAD_WIDTH,blur]) } })),
+        ...LIT,
         ...(focus ? [                                     // out of focus, the lamps go under night-coloured paper
           { id:'night-fade', type:'fill', source:'focus', filter:['==',['get','kind'],'out'], paint:{ 'fill-color':'#56618a', 'fill-opacity':0 } },
           { id:'night-paper', type:'raster', source:'faded-night', paint:{ 'raster-fade-duration':0, 'raster-opacity':0 } },
@@ -267,7 +309,12 @@ export function cityMap(container, { view, hash = false, ...layer } = {}){
     map.setPaintProperty('dusk', 'background-color', css(d.tint.map((t, i) => glaze && [0.8, 0.79, 0.7][i] * (t - low) / glaze)));
     map.setPaintProperty('dusk', 'background-opacity', glaze);
     const lamps = d.lamps ** 3 * (0.4 + 0.6 * d.awake);           // busiest while people are out, never quite off
-    map.setPaintProperty('lamplight', 'line-opacity', 0.9 * lamps);
+    map.setPaintProperty('lamplight', 'line-opacity', near(0.9 * lamps, 0.8 * lamps, 0.65 * lamps, 0.6 * lamps));   // up close the road shows through
+    for(const { id, type, paint } of LIT){
+      const o = type + '-opacity', full = paint[o] ?? 1;
+      map.setLayoutProperty(id, 'visibility', lamps > 0.02 ? 'visible' : 'none');
+      map.setPaintProperty(id, o, full === 1 ? lamps : full.map((v, i) => i > 1 && i % 2 === 0 ? v * lamps : v));   // the values of a step, not its stops
+    }
     map.setPaintProperty('lamp-spill', 'line-opacity', 0.45 * lamps);
     if(focus){ map.setPaintProperty('night-fade', 'fill-opacity', 0.85 * lamps); map.setPaintProperty('night-paper', 'raster-opacity', lamps); }
     city?.light(d);

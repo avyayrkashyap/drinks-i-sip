@@ -13,6 +13,11 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { loadLandmarks } from './landmarks/index.js';
 
+/* Street life: traffic, signals and work zones, and the subway where it runs in the open. Each module exports
+   default kit => ({ frame(v), light?(d) }): frame runs before each draw and returns true while it has something moving
+   on screen; see the kit in cityLayer. One that's missing or fails is skipped, as landmarks are. */
+const LIFE = ['traffic', 'furniture', 'subway'];
+
 const EARTH = 2 * Math.PI * 6371008.8;                    // MapLibre's circumference
 const SUN = new THREE.Vector3(-0.464, -0.663, 0.588);     // unit vector toward the sun, or the moon: see light()
 
@@ -25,7 +30,8 @@ export const FAR = PHONE ? 3000 : 5000;
 
 /* onFrame({ scene, clip, toScene, map }) runs before each draw, for callers adding their own objects:
    clip maps scene metres to clip space (screen position = clip · p / w), toScene(lng, lat) gives [x, y].
-   focus: draw only this area in full, the rest as a ghosted underdrawing (see FOCUS). */
+   focus: draw only this area in full, the rest as a ghosted underdrawing (see FOCUS).
+   resting(): true while the page has something over the city, so nothing need move. */
 // Metres east and north of origin on the Mercator plane, and back.
 function sceneOf([lng0, lat0]){
   const [ox, oy] = mercator(lng0, lat0), s = 1 / (EARTH * Math.cos(lat0 * Math.PI / 180));   // mercator units per metre
@@ -34,7 +40,7 @@ function sceneOf([lng0, lat0]){
     toLngLat:(x, y) => [(ox + x * s) * 360 - 180, Math.atan(Math.sinh(Math.PI * (1 - 2 * (oy - y * s)))) * 180 / Math.PI] };
 }
 
-export function cityLayer({ origin, onStatus = () => {}, onFrame = null, focus = null }){
+export function cityLayer({ origin, onStatus = () => {}, onFrame = null, focus = null, resting = () => false }){
   const { ox, oy, s, toScene } = sceneOf(origin);
   const L = new THREE.Matrix4().makeTranslation(ox, oy, 0).scale(new THREE.Vector3(s, -s, s));
   const mask = focus ? focusMask(focusPolygons(focus), toScene) : null;
@@ -58,7 +64,7 @@ export function cityLayer({ origin, onStatus = () => {}, onFrame = null, focus =
   const buildingMaterial = facadeMaterial();
   const foliage = { broadleaf:[broadleafCrown(), ...leafMaterials(false), broadleafCrown(6, 1.6)], conifer:[coniferCrown(), ...leafMaterials(true), coniferCrown(8, 1.6)] };
   const trunk = wood(), bark = washed(new THREE.MeshStandardMaterial({ color:0x2a1f19 }));
-  const shade = ghosted(new THREE.ShadowMaterial({ color:0x2a2f6a, opacity:0.3 }));   // cast shadows on the ground: a cool glaze
+  const shade = ghosted(new THREE.ShadowMaterial({ color:0x2a2f6a, opacity:0.3, depthWrite:false }));   // cast shadows on the ground: a cool glaze (no depth, or it hides the ink of anything lower than it)
   const statueShapes = statueModels();
   const metal = washed(new THREE.MeshStandardMaterial());                      // tinted per statue
   const stone = washed(new THREE.MeshStandardMaterial());
@@ -68,10 +74,34 @@ export function cityLayer({ origin, onStatus = () => {}, onFrame = null, focus =
     water:washed(new THREE.MeshStandardMaterial({ color:new THREE.Color(0.30, 0.45, 0.52) })),
     falls:washed(new THREE.MeshStandardMaterial({ color:0xffffff, transparent:true, opacity:0.5, depthWrite:false, side:THREE.DoubleSide }))};
 
+  /* What the street-life modules draw with (see LIFE).
+     washed, lifted: turn a lit three.js material into the city's wash, and one that stands on the ground (see lifted)
+     outline(group): its ink, as a landmark's: a Mesh in the group's frame, for things that stay put
+     inkShape(group): the same ink as a geometry for an InstancedMesh with inkInstanced, sharing the bodies' instanceMatrix
+     HOUR, INK: the shaders' shared uniforms (lamps after dark, metres a pixel) */
+  const life = [], kit = { scene, PHONE, washed, lifted, outline:landmarkInk, inkShape, inkInstanced, HOUR, INK, release,
+                           redraw:(shadows = false) => { shadowsDirty ||= shadows; map?.triggerRepaint(); } };
+  for(const name of LIFE) import(`./${name}.js`).then(m => { const l = m.default(kit); l.name = name; hour && l.light?.(hour); life.push(l); map?.triggerRepaint(); })
+    .catch(err => console.warn('street life', name, err));
+  let hour = null, lifeAt = 0, moving = 0;
+  const STILL = matchMedia('(prefers-reduced-motion: reduce)');
+  // t: seconds of street time, which stops while nothing's drawn; x, y: the view's centre; mpp: metres a CSS pixel there
+  function animate(now, x, y){
+    const dt = STILL.matches ? 0 : Math.min((now - lifeAt) / 1000, 0.15);
+    lifeAt = now;
+    const v = { t:animate.t = (animate.t ?? 1000) + dt, dt, x, y, eye, clip:m, mpp:INK.uMpp.value * VIEW.uCentre.value };
+    let busy = false;
+    for(const l of life) try{ busy = l.frame(v) || busy; }catch(err){ console.warn('street life', l.name, err); life.splice(life.indexOf(l), 1); break; }
+    // The next frame, no sooner than a car has moved a pixel or so: ~30 a second down in the street, 8 or so from where the homepage looks
+    if(busy && !STILL.matches) moving ||= setTimeout(onward, Math.min(Math.max(70 * v.mpp, PHONE ? 50 : 33), 120) - 10);   // less the wait for the screen's next refresh
+  }
+  function onward(){ moving = 0; if(resting()) moving = setTimeout(onward, 400); else map?.triggerRepaint(); }
+
   const mirrors = [];                                       // unlit landmark materials that should darken with the city: [material, its colour by day]
 
   /* Light the city for an hour of the day: daylight.js's palette. */
-  function light({ altitude, azimuth, tint, key, horizon, strength, lamps, awake }){
+  function light(d){
+    const { altitude, azimuth, tint, key, horizon, strength, lamps, awake } = hour = d;
     const al = altitude * Math.PI / 180, az = azimuth * Math.PI / 180, linear = c => new THREE.Color().setRGB(...c, THREE.SRGBColorSpace);
     SUN.set(Math.sin(az) * Math.cos(al), Math.cos(az) * Math.cos(al), Math.sin(al));
     LIGHT.right.value.set(SUN.y, -SUN.x, 0).normalize();
@@ -84,6 +114,7 @@ export function cityLayer({ origin, onStatus = () => {}, onFrame = null, focus =
     bulbs.visible = lamps > 0;
     shade.opacity = 0.3 * strength;
     for(const [m, c] of mirrors) m.color.copy(c).multiply(t);
+    for(const l of life) l.light?.(d);
     sunAt = null;
     update();
     map?.triggerRepaint();
@@ -385,7 +416,8 @@ export function cityLayer({ origin, onStatus = () => {}, onFrame = null, focus =
       // MapLibre narrows gl.depthRange for its 3D layers. Inside the shadow pass that pulls every stored depth
       // ~0.5% toward the sun, tens of metres at the light's range, and thin parts (bridge decks) shadow themselves.
       const shadowPass = renderer.shadowMap.render.bind(renderer.shadowMap);
-      renderer.shadowMap.render = (...a) => { const r = gl.getParameter(gl.DEPTH_RANGE); gl.depthRange(0, 1); shadowPass(...a); gl.depthRange(r[0], r[1]); };
+      // Only when there are shadows to draw: asking for the range makes the page wait for the GPU, 15 ms of every frame.
+      renderer.shadowMap.render = (...a) => { if(!renderer.shadowMap.needsUpdate) return; const r = gl.getParameter(gl.DEPTH_RANGE); gl.depthRange(0, 1); shadowPass(...a); gl.depthRange(r[0], r[1]); };
       map.on('moveend', update);
       map.on('move', () => { const now = performance.now(); if(now - lastUpdate > 300){ lastUpdate = now; update(); } });
       update();
@@ -423,6 +455,7 @@ export function cityLayer({ origin, onStatus = () => {}, onFrame = null, focus =
       }
       lastClip.copy(m);
       if(!clipSeen){ clipSeen = true; setTimeout(update); }      // now the view is known, keep what it sees
+      animate(now, vx, vy);
       onFrame?.({ scene, clip:m, toScene, map });
       renderer.resetState();
       renderer.setViewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
@@ -599,6 +632,20 @@ function washed(mat){
   return mat;
 }
 
+/* Things that stand on the ground are drawn LIFT metres nearer the eye than they are, in the same place on screen, so
+   MapLibre's ground, coarser than the heights they stand at, doesn't bury their wheels. */
+const LIFT = 1.2;
+function lifted(mat){
+  const prev = mat.onBeforeCompile, key = mat.customProgramCacheKey();
+  mat.onBeforeCompile = function(sh, r){
+    prev.call(this, sh, r);
+    sh.vertexShader = sh.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
+      gl_Position = projectionMatrix * vec4(mvPosition.xyz * (1.0 - min(${LIFT} / length(mvPosition.xyz) + 0.002, 0.5)), 1.0);`);
+  };
+  mat.customProgramCacheKey = () => key + '|lift';
+  return mat;
+}
+
 /* Ink. Lines are edges with the two faces that meet there (each face's normal, and which side of the
    line it lies on), one instance per edge, expanded on screen to a few pixels. An edge is inked when it's on the
    silhouette (one face toward the eye, one away), thickest there, or when it's a sharp crease, thinner;
@@ -606,7 +653,7 @@ function washed(mat){
    corners, and thins and fades with distance; up close the wash pools darker along it on the side of
    each visible face. Drawn multiplied into what's below, like ink on a wash, after the opaque pass. */
 const INK = { uRes:{ value:new THREE.Vector2(1, 1) }, uPx:{ value:1 }, uMpp:{ value:0.001 }, ...FOCUS };
-const INK_VERT = FOCUS_GLSL + /* glsl */`
+const INK_VERT = FOCUS_GLSL + `\n#define LIFT ${LIFT.toFixed(2)}` + /* glsl */`
 attribute vec3 aA, aB;
 attribute vec4 aN1, aN2;                               // each face's normal, and w: its side of the line (see city-worker.js)
 uniform vec2 uRes;
@@ -615,10 +662,17 @@ varying vec4 vLine, vInk;                              // packed: see the end of
 vec4 clip(vec3 w){ return projectionMatrix * (viewMatrix * vec4(w, 1.0)); }
 vec2 px(vec4 c){ return c.xy / c.w * 0.5 * uRes / uPx; }  // CSS pixels from the centre
 void main(){
-  vec3 A = (modelMatrix * vec4(aA, 1.0)).xyz, B = (modelMatrix * vec4(aB, 1.0)).xyz, M = 0.5 * (A + B), E = cameraPosition - M;
-  mat3 R = mat3(modelMatrix);
+#ifdef USE_INSTANCING
+  mat4 X = modelMatrix * instanceMatrix;               // a shape's ink, once per car: see inkShape
+  const float NEARER = 0.3 + LIFT, FINE = 6.0;         // and with a finer pen: a car is a sixth the size of a house
+#else
+  mat4 X = modelMatrix;
+  const float NEARER = 0.3, FINE = 1.0;
+#endif
+  vec3 A = (X * vec4(aA, 1.0)).xyz, B = (X * vec4(aB, 1.0)).xyz, M = 0.5 * (A + B), E = cameraPosition - M;
+  mat3 R = mat3(X);
   vec3 n1 = R * aN1.xyz, n2 = R * aN2.xyz;
-  float dist = length(E), mpp = uMpp * dist;           // metres per CSS pixel here
+  float dist = length(E), mpp = uMpp * dist * FINE;    // metres per CSS pixel here
   bool v1 = dot(n1, E) > 0.0, v2 = dot(n2, E) > 0.0, sil = v1 != v2;
   bool sharp = abs(aN1.w) > 0.75 || dot(n1, n2) < 0.8 * length(n1) * length(n2);
   gl_Position = vec4(2.0, 2.0, 2.0, 1.0);              // off screen: not drawn
@@ -627,7 +681,7 @@ void main(){
   if(!(v1 || v2) || !(sil || sharp) || mpp > 3.5 || focus < 0.02) return;
   // both ends pulled toward the eye, so the line wins the depth test against the faces it lies on
   vec3 eA = cameraPosition - A, eB = cameraPosition - B;
-  vec4 a = clip(A + eA * (0.3 / length(eA) + 0.0025)), b = clip(B + eB * (0.3 / length(eB) + 0.0025));
+  vec4 a = clip(A + eA * (NEARER / length(eA) + 0.0025)), b = clip(B + eB * (NEARER / length(eB) + 0.0025));
   if(a.w < 0.01 && b.w < 0.01) return;
   if(a.w < 0.01) a = mix(a, b, (0.01 - a.w) / (b.w - a.w));
   if(b.w < 0.01) b = mix(b, a, (0.01 - b.w) / (a.w - b.w));
@@ -637,7 +691,7 @@ void main(){
   if(alpha < 0.01) return;
   vec2 dir = len > 1e-3 ? d / len : vec2(1.0, 0.0), nrm = vec2(-dir.y, dir.x);
   float far = smoothstep(0.3, 3.0, mpp);               // strokes thin out past ~0.3 m a pixel
-  float hw = (sil ? 0.9 : 0.5) * mix(1.0, 0.65, far);
+  float hw = (sil ? 0.9 : 0.5) * mix(1.0, FINE > 1.0 ? 0.45 : 0.65, far);
   // which side of the line each visible face lies on, for the pooled wash
   float halo = 5.0 * (1.0 - smoothstep(0.12, 0.6, mpp));
   vec2 lr = vec2(0.0);
@@ -650,7 +704,7 @@ void main(){
   }
   float hl = min(lr.x, 1.0) + 2.0 * min(lr.y, 1.0);    // bits: a face on the left, on the right
   float seed = fract(sin(dot(M.xy, vec2(12.9898, 78.233)) + M.z * 0.37) * 43758.5453);
-  float ov = (1.0 + 2.5 * seed) * mix(1.0, 0.4, far);  // overshoot past the corner
+  float ov = (1.0 + 2.5 * seed) * mix(1.0, 0.4, far) * (FINE > 1.0 ? min(len / 80.0, 1.0) : 1.0);   // overshoot past the corner
   float ext = hw + 1.4 - far + halo, end = position.x, sd = position.y;
   vec4 c = end < 0.5 ? a : b;
   vec2 s = (end < 0.5 ? sa - dir * ov : sb + dir * ov) + nrm * sd * ext;
@@ -699,6 +753,7 @@ const bulbs = new THREE.ShaderMaterial({ uniforms:{ uLamps:HOUR.uLamps, uPx:INK.
       float r = length(gl_PointCoord - 0.5) * 2.0;
       gl_FragColor = vec4(mix(vec3(0.80, 0.88, 1.0), vec3(1.0), smoothstep(0.6, 0.0, r)), smoothstep(1.0, 0.35, r) * vDim * uLamps.x * (0.4 + 0.6 * uLamps.y));
     }` });
+const inkInstanced = Object.assign(inkMaterial.clone(), { uniforms:INK });
 const keptInk = Object.assign(inkMaterial.clone(), { uniforms:{ ...INK, uKeep:KEEP } });   // ink that ignores the focus
 
 // A mesh of ink lines: a: [A, B] per edge (float32 x 6), f: [n1, w1, n2, w2] per edge (int8 x 8, see city-worker.js).
@@ -760,6 +815,28 @@ function landmarkInk(group){
   const mesh = ink(a, f, new THREE.Box3().setFromArray(a).getBoundingSphere(new THREE.Sphere()));
   mesh.userData.len = Float32Array.from(lines, l => l[3]);
   return mesh;
+}
+
+/* The same ink for a shape drawn many times over (a car, a cone): one geometry holding every line as its own quad, to go
+   in an InstancedMesh with inkInstanced beside the bodies, sharing their instanceMatrix. Longest lines first; userData.len
+   has their lengths, so setDrawRange(0, 6 * n) keeps just the n that would show. Null if there are none. */
+function inkShape(group){
+  const mesh = landmarkInk(group);
+  if(!mesh) return null;
+  const { aA, aB, aN1, aN2 } = mesh.geometry.attributes, n = aA.count, g = new THREE.BufferGeometry();
+  const make = (a, size, T) => { const out = new T(n * 4 * size); for(let i = 0; i < n; i++) for(let c = 0; c < size; c++){
+    const v = a.data.array[i * a.data.stride + a.offset + c]; for(let k = 0; k < 4; k++) out[(i * 4 + k) * size + c] = v; } return out; };
+  const pos = new Float32Array(n * 12), idx = new Uint16Array(n * 6);
+  for(let i = 0; i < n; i++){ pos.set([0, -1, 0, 0, 1, 0, 1, -1, 0, 1, 1, 0], i * 12); idx.set([0, 2, 1, 1, 2, 3].map(k => k + i * 4), i * 6); }
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('aA', new THREE.BufferAttribute(make(aA, 3, Float32Array), 3));
+  g.setAttribute('aB', new THREE.BufferAttribute(make(aB, 3, Float32Array), 3));
+  g.setAttribute('aN1', new THREE.BufferAttribute(make(aN1, 4, Int8Array), 4, true));
+  g.setAttribute('aN2', new THREE.BufferAttribute(make(aN2, 4, Int8Array), 4, true));
+  g.setIndex(new THREE.BufferAttribute(idx, 1));
+  g.boundingSphere = mesh.geometry.boundingSphere;
+  g.userData.len = mesh.userData.len;
+  return g;
 }
 
 /* ---------------------------------------------------------------- BUILDINGS */

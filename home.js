@@ -220,6 +220,7 @@ let clip = null, eye = null;
 const invClip = new THREE.Matrix4();
 const map = cityMap('map', {
   focus:MANHATTAN,                          // the rest of the city fades to an underdrawing
+  resting:() => held || trayOpen || brewing,   // the traffic waits while something's over the city
   view:{ ...viewAt(u, 0), dragPan:false, scrollZoom:false, boxZoom:false, dragRotate:false, keyboard:false,
          doubleClickZoom:false, touchZoomRotate:false, touchPitch:false },
   onFrame:({ clip:m, toScene }) => {

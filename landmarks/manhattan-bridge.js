@@ -38,11 +38,13 @@ export default {
     // the stiffened deck between the anchorages, the steel approach viaducts beyond
     const xs = steps(-A - AL, A + AL, 9).concat([-T, T, -A, A]).sort((a, b) => a - b);
     girder(k, xs, top, x => top(x) - 7.3, -17.5, 17.5, { side, top:asphalt, bottom:dark, bay:5.6, depth:7.3 });
-    for(const [x0, x1] of [[-873.5, -A - AL], [A + AL, 941.5]]) viaduct(k, x0, x1, top, ground, 17.5, { deck:asphalt, steel:blue, depth:2.6 });
-    // anchorages: granite blocks under the roadway
+    for(const [x0, x1] of [[-873.5, -A - AL - 30], [A + AL + 30, 941.5]]) viaduct(k, x0, x1, top, ground, 17.5, { deck:asphalt, steel:blue, depth:2.6 });
+    // anchorages: granite blocks under the roadway, with a slot down the middle for the subway (subway.js)
     for(const s of [-1, 1]){
       const x0 = s * A, x1 = s * (A + AL + 30);
-      k.add(box((x0 + x1) / 2, 0, -2, Math.abs(x1 - x0), 46, top(s * A) - 7.3 + 2), granite);
+      k.add(box((x0 + x1) / 2, 0, -2, Math.abs(x1 - x0), 25, top(x1) - 8.6 + 2), granite);
+      for(const y of [-17.75, 17.75]) k.add(box((x0 + x1) / 2, y, -2, Math.abs(x1 - x0), 10.5, top(s * A) - 7.3 + 2), granite);
+      girder(k, [s * (A + AL), x1].sort((a, b) => a - b), top, x => top(x) - 2.6, -17.5, 17.5, { side:blue, top:asphalt, bottom:blue, bay:6, depth:2.6 });
       tower(k, s * T, blue, granite, top(s * T) - 7.3);
     }
 
@@ -69,7 +71,8 @@ function tower(k, x, steel, granite, deckBot){
   k.add(box(x, 0, -3, 14, 46, 7), granite);
   for(const s of [-1, 1]){
     const y = s * 11.25;
-    for(const [z0, z1, w, d] of [[4, 40, 6.5, 14], [40, 72, 5.6, 12.5], [72, 98, 4.8, 11.5]]) k.add(box(x, y, z0, w, d, z1 - z0), steel);
+    for(const [z0, z1, w, d] of [[4, 38, 6.5, 14], [45.5, 72, 5.6, 12.5], [72, 98, 4.8, 11.5]]) k.add(box(x, y, z0, w, d, z1 - z0), steel);
+    k.add(box(x, s * 15.3, 38, 6.5, 5.9, 7.5), steel);                                // open to the subway at its level
     k.add(box(x, y, 98, 6, 13, 1.4), steel);                                          // cap
     for(const dy of [-4.5, 4.5]){ k.add(box(x, y + dy, 99.4, 1.4, 1.4, 1.8), steel);
       k.add(new THREE.SphereGeometry(1.0, 8, 6).translate(x, y + dy, 102), steel); }  // finials
