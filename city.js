@@ -585,6 +585,7 @@ vec3 streetLight(vec3 W, vec3 N){
   return LED * (s.r / (1.0 + 0.6 * s.r)) * (N.z > 0.5 ? smoothstep(10.0, 6.0, h) : mix(smoothstep(13.0, 5.0, h), exp(-max(h, 0.0) / 14.0), 0.35));
 }`;
 const WASH_GLSL = FOCUS_GLSL + STREET_GLSL + /* glsl */`
+#define WASHED                                         // so a landmark's own shader can add to wGlow after dark (viewer.html hasn't got it)
 uniform vec3 uWashSun, uTint, uHaze, uBeam;
 uniform vec4 uKey;
 uniform vec2 uLamps;

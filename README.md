@@ -36,7 +36,9 @@ openings cut with the stencil buffer (see `landmarks/911-memorial.js`). Times Sq
 steaming cup and the old bulb signs, with the zipper and the ball on One Times Square, animating only while the
 camera is down among them. Washington Square (`landmarks/washington-square.js`) has the Arch in marble with its
 statues, reliefs and inscriptions, the fountain on its axis, the Park House's trellis, the railings round the
-lawns and the Hangman's Elm. A landmark can stand in for the city's buildings (`hide.bins`) and for its statue
+lawns and the Hangman's Elm. Fifth Avenue has its shops at 57th to 59th Street: Apple's glass cube, Louis Vuitton's
+stack of trunks and Tiffany's; their shaders light themselves after dark by adding to `wGlow` (see `WASHED` in
+`city.js`). A landmark can stand in for the city's buildings (`hide.bins`) and for its statue
 records near it (`hide.statues`, metres). The city keeps the visitor's own time of day (`daylight.js`): their clock and
 their time zone's city, which the browser gives without asking, say where the sun stands in their sky, and that sets
 the light, the shadows and the sky; after dusk the windows, shops, street lamps, bridges and landmarks light up, and in the
