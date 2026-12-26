@@ -4,9 +4,10 @@
    The Arch is Tuckahoe marble, 77 ft (23.5 m) high and 62 ft (18.9 m) wide, its opening 30 ft (9.1 m) wide
    and 47 ft (14.3 m) high. It has:
    - plinths and impost bands on its two piers;
-   - archivolts round the opening with a keystone on each face;
-   - Frederick MacMonnies' winged Victories in the spandrels and rosettes in the coffers under the arch;
-   - a frieze of stars under the cornice, and an attic carved with Washington's words on the north face and
+   - archivolts round the opening, and on each face a keystone carved as a leaved bracket with Philip Martiny's eagle on it;
+   - Frederick MacMonnies' winged Victories in the spandrels, trophies of arms on the piers beside them, and rosettes in
+     the coffers under the arch;
+   - a frieze of W's in wreaths, laurel and stars under a cornice with dentils, and an attic carved with Washington's words on the north face and
      the dedication on the south;
    - on the north face, Washington at War (Hermon MacNeil, 1916) on the east pier and Washington at Peace
      (A. Stirling Calder, 1918) on the west, each in front of a relief of two allegorical figures.
@@ -20,13 +21,14 @@
    32.8° east of north; its record carries only 20.8 m) and the Park House (BIN 1088179, 5.6 m);
    OpenStreetMap for the fountain, the lawns and beds, and the elm; published figures for the Arch's
    dimensions and the Park House's materials. The mouldings, reliefs and statues are drawn from photographs, close rather than
-   measured. The city's own statue records here (the two Washingtons and a pillar standing in for the Arch)
+   measured; the figures are modelled by scripts/sculpt.mjs. The city's own statue records here (the two Washingtons and a pillar standing in for the Arch)
    give way to these.
 
    Plan coordinates: metres from the middle of the Arch, x across it to the east-south-east, y through it to
    the north-north-east (up Fifth Avenue); the group turns them to true east/north. */
 import * as THREE from 'three';
 import { facade, plain, kit, walls, cap, rect, circle, inset } from './chrysler.js';
+import { statue, carved, carving } from '../statues.js';
 
 const GRID = 32.8 * Math.PI / 180;
 const W = 18.9, D = 7.2, H = 23.5, OW = 9.14, R = OW / 2, SPRING = 14.3 - R, PIER = (W - OW) / 2;
@@ -76,12 +78,13 @@ export default {
   name: 'Washington Square Arch',
   lng: -73.9970973, lat: 40.7312303,
   hide: { bins: ['1088400', '1088179'], statues: 12 },
+  sculpture: true, lamplit: true,                     // but for the Arch, which has its own lights: see floodlit()
   trees: [[-127.7, 82.4, 27, 11, '#4d6a30']],          // the Hangman's Elm, metres east/north of the Arch
   build(){
     const k = kit(), ashlar = marble(), smooth = plain(0xe9e3d6, 0.8);
-    const frieze = facade(2.4, 1, 60, paintFrieze, 0.03), rim = plain(0xb9b2a6, 0.75), water = plain(0x7a9fb2, 0.15);
+    const rim = plain(0xb9b2a6, 0.75), water = plain(0x7a9fb2, 0.15);
     const spray = new THREE.MeshStandardMaterial({ color:0xffffff, transparent:true, opacity:0.6, depthWrite:false, side:THREE.DoubleSide });
-    const box = (x0, y0, x1, y1, z0, z1, mat = smooth) => { const r = rect(x0, y0, x1, y1); k.add(walls(r, z0, z1, { bay:1.2, vz:0.6 }), mat); k.add(cap(r, z1, 1), mat); k.add(cap(r, z0, -1), mat); };
+    const box = (x0, y0, x1, y1, z0, z1, mat = smooth, to = k) => { const r = rect(x0, y0, x1, y1); to.add(walls(r, z0, z1, { bay:1.2, vz:0.6 }), mat); to.add(cap(r, z1, 1), mat); to.add(cap(r, z0, -1), mat); };
 
     // the piers and the arch between them, one block of ashlar up to the frieze
     const g = new THREE.Group();
@@ -89,28 +92,33 @@ export default {
     for(const s of [-1, 1]){
       const x0 = s > 0 ? OW / 2 : -W / 2, x1 = s > 0 ? W / 2 : -OW / 2;
       box(x0 - 0.25, -D / 2 - 0.25, x1 + 0.25, D / 2 + 0.25, 0, 1.2);                       // plinth
-      box(x0 - 0.15, -D / 2 - 0.15, x1 + 0.15, D / 2 + 0.15, SPRING - 0.6, SPRING);           // impost
+      box(x0 - 0.15, -D / 2 - 0.15, x1 + 0.15, D / 2 + 0.15, 1.2, 1.4);
+      box(x0 - 0.12, -D / 2 - 0.12, x1 + 0.12, D / 2 + 0.12, SPRING - 0.75, SPRING - 0.2);     // impost
+      box(x0 - 0.25, -D / 2 - 0.25, x1 + 0.25, D / 2 + 0.25, SPRING - 0.2, SPRING);
     }
-    for(const f of [-1, 1]){                                                                 // each face: archivolt and keystone
-      k.add(archivolt(f), smooth);
-      box(-0.55, f > 0 ? D / 2 : -D / 2 - 0.45, 0.55, f > 0 ? D / 2 + 0.45 : -D / 2, SPRING + R - 0.4, SPRING + R + 1.3);
+    for(const f of [-1, 1]) k.add(archivolt(f), smooth);
+    // the frieze between its mouldings, the cornice on its dentils, the attic and its coping
+    const course = (out, z0, z1) => box(-W / 2 - out, -D / 2 - out, W / 2 + out, D / 2 + out, z0, z1);
+    course(0, BODY, FRIEZE); course(0.1, BODY - 0.12, BODY); course(0.15, FRIEZE - 0.02, FRIEZE + 0.12); course(0.2, FRIEZE + 0.12, FRIEZE + 0.4); course(0.65, FRIEZE + 0.4, FRIEZE + 0.7); course(0.8, FRIEZE + 0.7, CORNICE);
+    const fine = kit();                                                                       // the dentils: too close-set for outlines
+    for(const [n, w, d, turn] of [[38, W, D, 0], [15, D, W, 1]]) for(let i = 0; i < n; i++) for(const f of [-1, 1]){
+      const a = -w / 2 - 0.12 + (i + 0.5) * (w + 0.24) / n, b = f * (d / 2 + 0.3), [x, y] = turn ? [b, a] : [a, b];
+      box(x - 0.14, y - 0.14, x + 0.14, y + 0.14, FRIEZE + 0.14, FRIEZE + 0.4, smooth, fine);
     }
-    // the frieze of stars, the cornice, the attic and its coping
-    k.add(walls(rect(-W / 2, -D / 2, W / 2, D / 2), BODY, FRIEZE, { bay:2.4, vz:1, v0:BODY }), frieze);
-    box(-W / 2 - 0.6, -D / 2 - 0.6, W / 2 + 0.6, D / 2 + 0.6, FRIEZE, CORNICE);
+    const dentils = fine.group().children[0]; dentils.userData.noInk = true;
     k.add(walls(rect(-W / 2 + 0.3, -D / 2 + 0.3, W / 2 - 0.3, D / 2 - 0.3), CORNICE, ATTIC, { bay:1, vz:1 }), ashlar);   // in metres, as the marble wants
     box(-W / 2 + 0.1, -D / 2 + 0.1, W / 2 - 0.1, D / 2 - 0.1, ATTIC, H);
     // Washington at War (east pier) and at Peace (west), on their pedestals before the north face
     for(const s of [-1, 1]){
-      const x = s * (W / 2 - PIER / 2);
-      box(x - 1.6, D / 2, x + 1.6, D / 2 + 1.6, 0, 2.6);
-      k.add(washington(x, D / 2 + 0.85, 2.6, s > 0), smooth);
+      const x = s * (W / 2 - PIER / 2), step = (out, z0, z1) => box(x - 1.45 - out, D / 2, x + 1.45 + out, D / 2 + 1.5 + out, z0, z1);
+      step(0.25, 0, 0.45); step(0.12, 0.45, 0.6); step(0, 0.6, 2.2); step(0.1, 2.2, 2.32); step(0.22, 2.32, 2.6);
     }
     // the fountain: granite rim, water, the plume and the ring of jets
     const [fx, fy] = FOUNTAIN, at = r => r.map(([x, y]) => [x + fx, y + fy]);
     k.add(walls(at(circle(BASIN + 0.8, 64)), 0, 0.5, { bay:2, vz:0.5 }), rim);
     k.add(walls(at(circle(BASIN, 64)).reverse(), 0.12, 0.5, { bay:2, vz:0.5 }), rim);
     k.add(new THREE.RingGeometry(BASIN, BASIN + 0.8, 64).translate(fx, fy, 0.5), rim);
+    for(const [x, y] of at(circle(BASIN + 0.9, 8, 0, 0, Math.PI / 8))) box(x - 0.8, y - 0.8, x + 0.8, y + 0.8, 0, 0.75, rim);       // its eight piers
     k.add(new THREE.CircleGeometry(BASIN, 64).translate(fx, fy, 0.12), water);
     k.add(jets(fx, fy), spray);
 
@@ -120,9 +128,18 @@ export default {
     const eave = inset(HOUSE, -0.7);
     k.add(walls(eave, 4.4, 4.8, { bay:2, vz:1 }), wood); k.add(cap(eave, 4.4, -1), wood); k.add(cap(eave, 4.8, 1), solar);
 
-    g.add(k.group(), railings(), ...carvings());
+    // the lights sunk in the paving at the foot of each pier, dark glass by day
+    const lens = plain(0x4a4c4e, 0.4), lenses = kit();
+    lens.userData.beam = { value:new THREE.Vector3(60, 55, 45) }; lens.userData.flood = { value:1 };
+    for(const s of [-1, 1]) for(const f of [-1, 1]) for(const i of [-1, 0, 1]) lenses.add(new THREE.PlaneGeometry(0.8, 0.35).translate(s * (W / 2 - PIER / 2) + i * 1.3, f * (D / 2 + (f > 0 ? 2.6 : 1.2)), 0.1), lens);
+    const glass = lenses.group().children[0]; Object.assign(glass.userData, { noInk:true, noShadow:true });
+
+    g.add(k.group(), dentils, railings(), ...carvings(), ...sculpture());
+    const root = new THREE.Group().add(g), lamplit = new Set([rim, water, spray, house, wood, solar]);
+    g.traverse(o => { if(o.isMesh && !lamplit.has(o.material)) floodlit(o, root); });
+    g.add(glass);
     g.rotation.z = -GRID;
-    return new THREE.Group().add(g);
+    return root;
   }
 };
 
@@ -154,17 +171,6 @@ function archivolt(f){
   const g = new THREE.ExtrudeGeometry(s, { depth:0.25, bevelEnabled:false, curveSegments:32 }).rotateX(Math.PI / 2);
   return g.translate(0, f > 0 ? D / 2 + 0.25 : -D / 2, 0);
 }
-// Washington, in a cloak and tricorne, about 4.3 m tall; at War with a sword at his side, at Peace with a book held up.
-function washington(x, y, z, war){
-  const body = new THREE.LatheGeometry([[0, 0], [0.82, 0], [0.76, 0.35], [0.62, 1.5], [0.5, 2.3], [0.56, 2.75], [0.74, 2.95], [0.66, 3.12], [0.3, 3.3], [0, 3.35]].map(([r, h]) => new THREE.Vector2(r, h)), 18);
-  const parts = [body.rotateX(Math.PI / 2), new THREE.SphereGeometry(0.33, 12, 8).translate(0, 0, 3.62),
-    new THREE.CylinderGeometry(0.46, 0.42, 0.22, 3).rotateX(Math.PI / 2).translate(0, 0, 3.98)];
-  const arm = (side, lift) => new THREE.CylinderGeometry(0.15, 0.13, 1.25, 8).translate(0, -0.62, 0).rotateX(lift).rotateZ(side * 0.12).translate(side * 0.7, 0, 2.95);
-  if(war) parts.push(arm(1, -0.1), arm(-1, 0.2), new THREE.BoxGeometry(0.09, 0.09, 1.7).rotateY(0.18).translate(0.8, 0.3, 1.45));   // hand on his sword
-  else parts.push(arm(1, -0.2), arm(-1, 1.1), new THREE.BoxGeometry(0.42, 0.1, 0.55).rotateX(-0.5).translate(-0.7, 0.85, 3.1));     // a book held up
-  const g = mergeAll(parts);
-  return g.translate(x, y, z);
-}
 function mergeAll(parts){
   const out = new THREE.BufferGeometry(), flat = parts.map(p => p.index ? p.toNonIndexed() : p);
   for(const a of ['position', 'normal', 'uv']) out.setAttribute(a, new THREE.Float32BufferAttribute(flat.flatMap(p => [...p.attributes[a].array]), flat[0].attributes[a].itemSize));
@@ -185,13 +191,10 @@ function jets(fx, fy){
 
 /* --------------------------------------------------------------- CARVINGS
    The reliefs and inscriptions, drawn on canvases in the city's comic style, mounted a few centimetres off the
-   stone: Victories in the spandrels, coffers under the arch, the attic's words, the figures behind each Washington. */
+   stone: coffers under the arch, and the attic's words. */
 function carvings(){
   const out = [], mat = (c, extra = {}) => new THREE.MeshStandardMaterial({ map:tex(c), roughness:0.8, ...extra });
   const panel = (w, h, m, x, y, z, turn = 0) => { const p = new THREE.Mesh(new THREE.PlaneGeometry(w, h).rotateX(Math.PI / 2), m); p.rotation.z = turn; p.position.set(x, y, z); out.push(p); };
-  const victory = { [-1]:mat(drawVictory(-1), { alphaTest:0.5 }), [1]:mat(drawVictory(1), { alphaTest:0.5 }) };
-  for(const f of [-1, 1]) for(const s of [-1, 1])                               // two Victories over the arch on each face, leaning in along it
-    panel(4.2, 3.6, victory[f > 0 ? -s : s], s * (R + 2.2), f * (D / 2 + 0.03), SPRING + R - 0.5, f > 0 ? Math.PI : 0);
   const coffers = tex(drawCoffer()); coffers.repeat.set(8, 4);
   out.push(new THREE.Mesh(new THREE.CylinderGeometry(R - 0.02, R - 0.02, D, 32, 1, true, -Math.PI / 2, Math.PI).translate(0, 0, SPRING),
     new THREE.MeshStandardMaterial({ map:coffers, roughness:0.85, side:THREE.BackSide })));
@@ -199,7 +202,6 @@ function carvings(){
   const south = 'ERECTED BY THE PEOPLE OF THE CITY OF NEW YORK TO COMMEMORATE THE CENTENNIAL|OF THE INAUGURATION OF GEORGE WASHINGTON AS FIRST PRESIDENT OF THE UNITED STATES';
   panel(W - 2, 2.4, mat(drawWords(north)), 0, D / 2 - 0.27, (CORNICE + ATTIC) / 2, Math.PI);
   panel(W - 2, 2.4, mat(drawWords(south)), 0, -D / 2 + 0.27, (CORNICE + ATTIC) / 2);
-  for(const s of [-1, 1]) panel(4.3, 4.8, mat(drawAllegory(s > 0), { alphaTest:0.5 }), s * (W / 2 - PIER / 2), D / 2 + 0.03, 5.6, Math.PI);
   return out;
 }
 const tex = c => Object.assign(new THREE.CanvasTexture(c), { colorSpace:THREE.SRGBColorSpace, wrapS:THREE.RepeatWrapping, wrapT:THREE.RepeatWrapping, anisotropy:4 });
@@ -227,15 +229,6 @@ function paintSolar(R0){
   R0(0, 0, 8, 8, '#bdb8ae');
   for(let y = 0.3; y < 7.6; y += 1.8) for(let x = 0.3; x < 7.6; x += 1.2) R0(x, y, x + 1.05, y + 1.6, '#24364f', 0.6, 0.2);
 }
-// The frieze: stars between wreaths along the top of the Arch.
-function paintFrieze(R0, A, P){
-  R0(0, 0, 2.4, 1, '#e6dfd1');
-  const star = (cx, cy, r) => P(Array.from({ length:10 }, (_, i) => { const a = Math.PI / 2 + i * Math.PI / 5, q = i % 2 ? r * 0.42 : r; return [cx + q * Math.cos(a), cy + q * Math.sin(a)]; }), '#cfc6b4');
-  star(0.6, 0.5, 0.32);
-  P(Array.from({ length:16 }, (_, i) => { const a = i / 16 * Math.PI * 2; return [1.8 + 0.3 * Math.cos(a), 0.5 + 0.3 * Math.sin(a)]; }), '#d6cdbc');
-  P(Array.from({ length:16 }, (_, i) => { const a = i / 16 * Math.PI * 2; return [1.8 + 0.2 * Math.cos(a), 0.5 + 0.2 * Math.sin(a)]; }), '#e6dfd1');
-  R0(0, 0, 2.4, 0.05, '#bfb6a3'); R0(0, 0.95, 2.4, 1, '#bfb6a3');
-}
 function drawCoffer(){
   const [c, x] = canvas(128, 128);
   x.fillStyle = '#e6dfd1'; x.fillRect(0, 0, 128, 128);
@@ -260,35 +253,57 @@ function drawWords(text){
   });
   return c;
 }
-// A winged Victory in low relief, reclining along the curve of the arch toward the keystone (side -1 left, 1 right):
-// spread wings in scalloped feathers, a robe in folds, a wreath held out, inked outlines.
-function drawVictory(side){
-  const [c, x] = canvas(420, 360);
-  x.translate(210, 190); x.scale(side, 1); x.rotate(-0.5);
-  x.strokeStyle = '#7f7666'; x.lineWidth = 5;
-  for(const [dy, tone] of [[-10, '#d9d1c1'], [10, '#e6dfd0']]){                                       // wings, back then front
-    x.fillStyle = tone; x.beginPath(); x.moveTo(-10, -40 + dy); x.bezierCurveTo(-60, -150, -150, -120, -190, -60 + dy);
-    for(let i = 0; i < 6; i++) x.quadraticCurveTo(-170 + i * 26, -20 + dy + (i % 2) * 8, -150 + i * 26, -34 + dy + i * 6);
-    x.closePath(); x.fill(); x.stroke();
-  }
-  x.fillStyle = '#e8e1d2';
-  x.beginPath(); x.moveTo(-20, -30); x.bezierCurveTo(40, -30, 120, 10, 170, 60); x.lineTo(150, 100); x.bezierCurveTo(80, 70, 10, 50, -40, 40); x.closePath(); x.fill(); x.stroke();   // robe, lying along
-  for(let i = 1; i < 5; i++){ x.beginPath(); x.moveTo(-10 + i * 30, -20 + i * 8); x.quadraticCurveTo(10 + i * 34, 30 + i * 6, -20 + i * 36, 52 + i * 8); x.stroke(); }       // folds
-  x.beginPath(); x.arc(-34, -46, 24, 0, 7); x.fill(); x.stroke();                                                                       // head
-  x.beginPath(); x.moveTo(-40, -20); x.lineTo(-110, 10); x.stroke(); x.beginPath(); x.arc(-128, 18, 20, 0, 7); x.stroke();              // arm, wreath
-  return c;
+
+/* The Arch after dark, as its lighting (Domingo Gonzalez Associates, 2004; LED since 2015) has it and photographs show it: near
+   white, from lights at the foot of the piers and on poles across the way, so strongest low down and from below, which picks
+   out the carving; more along the impost and the cornice, grazing the stone over them; and the vault aglow. */
+function floodlit(mesh, root){
+  const mat = mesh.material, foot = (root.userData.foot ||= { value:new THREE.Vector3() });
+  mesh.onBeforeRender = () => foot.value.setFromMatrixPosition(root.matrixWorld);
+  if(mat.userData.flood) return;
+  mat.userData.flood = { value:0 };                      // not the city's own, which is amber and even
+  const prev = mat.onBeforeCompile, key = mat.customProgramCacheKey();
+  const F = x => x.toFixed(3);
+  mat.onBeforeCompile = function(sh, r){
+    prev.call(this, sh, r);
+    sh.uniforms.uFoot = foot;
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec3 uFoot;').replace('#include <opaque_fragment>', `
+#ifdef WASHED
+      if(uLamps.x > 0.0){
+        const mat3 PLAN = mat3(${F(Math.cos(GRID))}, ${F(Math.sin(GRID))}, 0.0, ${F(-Math.sin(GRID))}, ${F(Math.cos(GRID))}, 0.0, 0.0, 0.0, 1.0);   // from true north to the Arch's own axes
+        vec3 p = PLAN * (cameraPosition - vViewPosition - uFoot), n = PLAN * normal;
+        float side = max(dot(n, normalize(vec3(0.0, sign(p.y), -0.7))), 0.0), end = max(dot(n, normalize(vec3(sign(p.x), 0.0, -0.7))), 0.0) * step(${F(W / 2 - 0.3)}, abs(p.x));
+        float up = 0.42 + 0.6 * exp(-max(p.z, 0.0) / 4.5) + 0.25 * exp(-abs(p.z - ${F(SPRING)}) / 1.2) * step(${F(SPRING)}, p.z) + 0.35 * exp(-abs(p.z - ${F(CORNICE)}) / 2.5) * step(${F(CORNICE)}, p.z);
+        vec3 light = vec3(1.0, 0.94, 0.83) * max(side, end) * up;
+        if(abs(p.x) < ${F(OW / 2 + 0.05)} && abs(p.y) < ${F(D / 2 - 0.02)} && p.z < ${F(SPRING + R + 0.1)}) light = vec3(1.0, 0.88, 0.66) * mix(0.4, 0.75, smoothstep(${F(SPRING - 2)}, ${F(SPRING + 1.5)}, p.z));
+        wGlow += diffuseColor.rgb * light * uLamps.x * uLamps.x;
+      }
+#endif
+      #include <opaque_fragment>`);
+  };
+  mat.customProgramCacheKey = () => key + '|arch';
 }
-// The two figures behind each Washington: Fame and Valor behind War, Wisdom and Justice behind Peace.
-function drawAllegory(war){
-  const [c, x] = canvas(430, 480);
-  x.strokeStyle = '#8f8676'; x.lineWidth = 5; x.fillStyle = '#e2dbcc';
-  for(const fx of [100, 330]){
-    x.beginPath(); x.moveTo(fx - 22, 150); x.lineTo(fx + 22, 150); x.lineTo(fx + 60, 470); x.lineTo(fx - 60, 470); x.closePath(); x.fill(); x.stroke();
-    x.beginPath(); x.arc(fx, 120, 26, 0, 7); x.fill(); x.stroke();
-  }
-  if(war){ x.beginPath(); x.moveTo(110, 160); x.lineTo(60, 20); x.stroke(); x.beginPath(); x.moveTo(330, 170); x.lineTo(330, 60); x.lineTo(370, 70); x.stroke(); }   // Fame's trumpet, Valor's standard
-  else { x.beginPath(); x.moveTo(330, 170); x.lineTo(330, 40); x.stroke(); x.beginPath(); x.moveTo(300, 60); x.lineTo(360, 60); x.stroke();                      // Justice's scales
-         x.beginPath(); x.arc(300, 80, 14, 0, Math.PI); x.stroke(); x.beginPath(); x.arc(360, 80, 14, 0, Math.PI); x.stroke();
-         x.strokeRect(70, 210, 60, 44); }                                                                                                                       // Wisdom's book
-  return c;
+
+/* --------------------------------------------------------------- SCULPTURE
+   Each face's figures on a group that turns to it: a Victory either side of the keystone, a trophy on each pier, the eagle. */
+function sculpture(){
+  const marble = carving(0xf0eade), PX = W / 2 - PIER / 2, victory = statue('victory', 2.2, 0.6), trophy = statue('trophy', 3, 0.6), console_ = statue('console', 1.95, 0.6), eagle = statue('eagle', 1.5, 0.6);
+  const out = [1, -1].map(f => {
+    const g = new THREE.Group();
+    g.rotation.z = f > 0 ? 0 : Math.PI;
+    for(const s of [-1, 1]){
+      const v = carved(victory, marble, 0, D / 2, 12); v.scale.x = s;
+      g.add(v, carved(trophy, marble, s * PX, D / 2, 12.9));
+    }
+    return g.add(carved(console_, marble, 0, D / 2, SPRING + R - 0.45), carved(eagle, marble, 0, D / 2 + 0.55, SPRING + R + 1.5));
+  });
+  // Washington at War (east pier) and at Peace (west), before their reliefs
+  for(const [name, back, x] of [['war', 'fame', PX], ['peace', 'wisdom', -PX]])
+    out.push(carved(statue(name, 4.5, 0.6), marble, x, D / 2 + 0.8, 2.65), carved(statue(back, 5.6, 0.6), marble, x, D / 2, 2.6));
+  // the frieze, seven lengths along each face and three across each end
+  const at = [];
+  for(const f of [0, 1]){ for(let i = 0; i < 7; i++) at.push([(i - 3) * 2.7, D / 2, f * Math.PI]); for(let i = 0; i < 3; i++) at.push([(i - 1) * 2.4, W / 2, (f + 0.5) * Math.PI]); }
+  const frieze = new THREE.InstancedMesh(statue('frieze', 0.85, 0.6), marble, at.length), o = new THREE.Object3D(), z = new THREE.Vector3(0, 0, 1);
+  at.forEach(([x, y, a], i) => { o.position.set(x, y, (BODY + FRIEZE) / 2).applyAxisAngle(z, a); o.rotation.z = a; o.updateMatrix(); frieze.setMatrixAt(i, o.matrix); });
+  return [...out, frieze];
 }

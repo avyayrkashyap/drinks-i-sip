@@ -12,6 +12,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { loadLandmarks } from './landmarks/index.js';
+import { statue, ready as sculpture } from './statues.js';
 import { roads, lamps, LAMP } from './roads.js';
 import { glow } from './glow.js';
 
@@ -66,15 +67,15 @@ export function cityLayer({ origin, onStatus = () => {}, onFrame = null, focus =
   const buildingMaterial = facadeMaterial();
   const foliage = { broadleaf:[broadleafCrown(), ...leafMaterials(false), broadleafCrown(6, 1.6)], conifer:[coniferCrown(), ...leafMaterials(true), coniferCrown(8, 1.6)] };
   const trunk = wood(), bark = washed(new THREE.MeshStandardMaterial({ color:0x2a1f19 }));
-  const shade = ghosted(new THREE.ShadowMaterial({ color:0x2a2f6a, opacity:0.3, depthWrite:false }));   // cast shadows on the ground: a cool glaze (no depth, or it hides the ink of anything lower than it)
-  const statueShapes = statueModels();
-  const metal = washed(new THREE.MeshStandardMaterial());                      // tinted per statue
-  const stone = washed(new THREE.MeshStandardMaterial());
-  const fountain = {
-    stone:washed(new THREE.MeshStandardMaterial({ color:new THREE.Color(0.30, 0.29, 0.28), side:THREE.DoubleSide })),
-    bronze:washed(new THREE.MeshStandardMaterial({ color:new THREE.Color(0.10, 0.075, 0.05) })),
-    water:washed(new THREE.MeshStandardMaterial({ color:new THREE.Color(0.30, 0.45, 0.52) })),
-    falls:washed(new THREE.MeshStandardMaterial({ color:0xffffff, transparent:true, opacity:0.5, depthWrite:false, side:THREE.DoubleSide }))};
+  // Cast shadows on the ground: a cool glaze (no depth, or it hides the ink of anything lower than it). It lies a little above
+  // the ground, so it goes down before everything else, as an opaque thing that happens to blend, or it would tint their feet.
+  const shade = ghosted(new THREE.ShadowMaterial({ color:0x2a2f6a, opacity:0.3, depthWrite:false, transparent:false, blending:THREE.CustomBlending,
+    blendSrc:THREE.SrcAlphaFactor, blendDst:THREE.OneMinusSrcAlphaFactor, blendSrcAlpha:THREE.OneFactor }));
+  const statuary = userData => washed(new THREE.MeshStandardMaterial({ vertexColors:true, userData }));   // tinted per statue
+  const stood = statuary({ flood:LAMPLIGHT }), spotlit = statuary({ flood:FLOOD, beam:SPOTLIGHT });
+  const shapes = plainShapes();                                                  // kind -> its shape and ink; the figures join once they're here
+  let carved = false;
+  sculpture.then(() => { carved = true; for(const t of tiles.values()) if(t.level === 2) stand(t); update(); });
 
   /* What the street-life modules draw with (see LIFE).
      washed, lifted: turn a lit three.js material into the city's wash, and one that stands on the ground (see lifted)
@@ -218,7 +219,7 @@ export function cityLayer({ origin, onStatus = () => {}, onFrame = null, focus =
         if(o.userData.shared){ o.dispose?.(); return; }          // planted trees: the city's own crowns and bark
         o.geometry?.dispose();
         for(const m of [o.material].flat()){
-          if(!m || m === inkMaterial || m === keptInk) continue;   // the ink programs every tile shares
+          if(!m || m === inkMaterial || m === keptInk || m === outline) continue;   // the ink programs every tile shares
           for(const k of ['map', 'alphaMap', 'normalMap', 'roughnessMap', 'emissiveMap', 'bumpMap']) m[k]?.dispose();
           m.dispose();
         }
@@ -232,7 +233,7 @@ export function cityLayer({ origin, onStatus = () => {}, onFrame = null, focus =
      stalls a pan), and stood on the terrain MapLibre is drawing at their anchor. */
   function placeLandmarks(cx, cy){
     const vx = (cx - ox) / s, vy = (oy - cy) / s;
-    const next = marks.filter(l => !l.group && Math.hypot(l.x - vx, l.y - vy) < FAR + 1000)
+    const next = marks.filter(l => !l.group && (carved || !l.sculpture) && Math.hypot(l.x - vx, l.y - vy) < FAR + 1000)
       .sort((a, b) => Math.hypot(a.x - vx, a.y - vy) - Math.hypot(b.x - vx, b.y - vy))[0];
     if(!next) return;
     const z = next.z ?? map.queryTerrainElevation([next.lng, next.lat]);
@@ -243,7 +244,7 @@ export function cityLayer({ origin, onStatus = () => {}, onFrame = null, focus =
     const keep = /bridge|hell-gate/.test(next.slug);           // bridges stay drawn across the rivers, focus or not
     if(keep) next.group.traverse(o => { if(o.material) [o.material].flat().forEach(m => m.userData.keep = KEEP); });
     next.group.traverse(o => { for(const m of [o.material || []].flat()){
-      m.userData.flood = m.userData.road ? ROADWAY : keep ? BRIDGE : FLOOD;   // lit after dark
+      m.userData.flood ??= m.userData.road ? ROADWAY : keep ? BRIDGE : next.lamplit ? LAMPLIGHT : FLOOD;   // lit after dark
       if(m.isMeshBasicMaterial && m.envMap){ mirrors.push([m, m.color.clone()]); m.color.multiply(HOUR.uTint.value); }
     } });
     if(next.trees) next.group.add(...plant(next.trees));
@@ -257,6 +258,9 @@ export function cityLayer({ origin, onStatus = () => {}, onFrame = null, focus =
       if(next.ink){ if(keep) next.ink.material = keptInk; next.group.add(next.ink); landmarkInkOn(next); }
     }
     catch(err){ console.warn('landmark ink', next.slug, err); }
+    const figures = [];
+    next.group.traverse(o => { if(o.userData.sculpt) figures.push(o); });
+    for(const o of figures) o.add(new THREE.Mesh(o.geometry, outline));
     // as with the tiles, the GPU's copy is enough once it's there (but not the city's own tree shapes, which planted trees share)
     next.group.traverse(o => { if(o.geometry && !o.userData.shared) for(const a of [...Object.values(o.geometry.attributes), o.geometry.index]) a?.onUpload?.(release); });
     scene.add(next.group);
@@ -347,36 +351,31 @@ export function cityLayer({ origin, onStatus = () => {}, onFrame = null, focus =
       t.near.add(...parts);
     }
     if(level === 1){ scene.add(t.near); return; }
-    for(const [key, { mat, col }] of Object.entries(t.data.statues)){
-      const [kind, finish] = key.split(':');
-      if(kind === 'bethesda'){
-        for(const [part, material] of Object.entries(fountain)){
-          const m = new THREE.Mesh(statueShapes.bethesda[part], material);
-          m.matrixAutoUpdate = false;
-          m.matrix.fromArray(mat);
-          m.castShadow = part !== 'falls';
-          m.receiveShadow = true;
-          m.userData.shared = true;
-          t.near.add(m);
-        }
-        continue;
-      }
-      const m = new THREE.InstancedMesh(statueShapes[kind], finish === 'metal' ? metal : stone, mat.length / 16);
-      m.instanceMatrix.array.set(mat);
-      m.instanceColor = new THREE.InstancedBufferAttribute(col, 3);
-      m.castShadow = m.receiveShadow = true;
-      m.computeBoundingSphere();
-      t.near.add(m);
-    }
+    if(carved) stand(t);
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(t.data.ground.pos, 3));
     g.setIndex(new THREE.BufferAttribute(t.data.ground.idx, 1));
     g.computeBoundingSphere();
-    const ground = Object.assign(new THREE.Mesh(g, shade), { renderOrder:-10 });   // first of the transparent things: see landmarks/911-memorial.js
+    const ground = Object.assign(new THREE.Mesh(g, shade), { renderOrder:-10 });   // first of all: see shade
     ground.receiveShadow = true;
     t.near.add(ground);
     scene.add(t.near);
     shadowsDirty = true;
+  }
+
+  // A near tile's statues and their pedestals.
+  function stand(t){
+    for(const [key, { mat, col }] of Object.entries(t.data.statues)){
+      const [kind, lit] = key.split(':'), { shape, ink } = shapes[kind] ||= { shape:statue(kind, 1) }, n = mat.length / 16;
+      const body = new THREE.InstancedMesh(shape, lit ? spotlit : stood, n), line = new THREE.InstancedMesh(ink || shape, ink ? standingInk : outline, n);
+      body.instanceMatrix.array.set(mat);
+      line.instanceMatrix = body.instanceMatrix;
+      body.instanceColor = new THREE.InstancedBufferAttribute(col, 3);
+      body.castShadow = body.receiveShadow = true;
+      for(const m of [body, line]){ m.computeBoundingSphere(); t.near.add(m); }
+    }
+    shadowsDirty = true;
+    map.triggerRepaint();
   }
 
   function drop(k, t){
@@ -569,7 +568,8 @@ const HOUR = { uTint:{ value:new THREE.Color(1, 1, 1) }, uKey:{ value:new THREE.
                uHaze:{ value:new THREE.Color(0.86, 0.84, 0.78) }, uLamps:{ value:new THREE.Vector2(0, 1) }, uFlood:{ value:0 }, uBeam:{ value:new THREE.Vector3(0.42, 0.27, 0.13) } };
 // userData.flood on a landmark's materials: how strongly it's floodlit (its glass is lit from inside too), or -1 for a bridge's roadway, whose lamps roads.json hasn't got;
 // userData.beam: the floodlights' colour, if it isn't the usual amber (a lit spire)
-const FLOOD = { value:1 }, BRIDGE = { value:2.2 }, ROADWAY = { value:-1 };
+// a landmark's own `lamplit`: nothing is trained on it, there's only the lamps along the paths
+const FLOOD = { value:1 }, BRIDGE = { value:2.2 }, ROADWAY = { value:-1 }, LAMPLIGHT = { value:0.6 }, SPOTLIGHT = { value:new THREE.Vector3(1.35, 1.17, 0.82) };
 /* The street lamps' light, as two maps of it from above (see streetLamps): all of it, coarse, and what's round the view, fine.
    Each holds how bright it is there, and that times the height of the ground under the lamps it comes from. */
 const STREET = { uStreet:{ value:null }, uStreetAll:{ value:null }, uStreetBox:{ value:new THREE.Vector4() }, uStreetAllBox:{ value:new THREE.Vector4() } };
@@ -696,7 +696,12 @@ vec2 px(vec4 c){ return c.xy / c.w * 0.5 * uRes / uPx; }  // CSS pixels from the
 void main(){
 #ifdef USE_INSTANCING
   mat4 X = modelMatrix * instanceMatrix;               // a shape's ink, once per car: see inkShape
-  const float NEARER = 0.3 + LIFT, FINE = 6.0;         // and with a finer pen: a car is a sixth the size of a house
+  const float FINE = 6.0;                              // and with a finer pen: a car is a sixth the size of a house
+  #ifdef STANDING
+  const float NEARER = 0.05;                           // a statue's pedestal, small and drawn where it is
+  #else
+  const float NEARER = 0.3 + LIFT;
+  #endif
 #else
   mat4 X = modelMatrix;
   const float NEARER = 0.3, FINE = 1.0;
@@ -768,6 +773,21 @@ const inkMaterial = new THREE.ShaderMaterial({ uniforms:INK, vertexShader:INK_VE
   transparent:true, depthWrite:false, toneMapped:false, blending:THREE.CustomBlending,
   blendSrc:THREE.DstColorFactor, blendDst:THREE.ZeroFactor, blendSrcAlpha:THREE.ZeroFactor, blendDstAlpha:THREE.OneFactor });
 
+/* Sculpture is all curves, with no edges to ink: its outline is its own inside, swelled by a pen's width and showing
+   dark past the silhouette. Past 6 cm a pixel it's left off: any thinner it would break into dots, and its shading is enough. */
+const outline = new THREE.ShaderMaterial({ uniforms:INK, side:THREE.BackSide, toneMapped:false,
+  vertexShader:FOCUS_GLSL + `uniform float uMpp;
+    void main(){
+      mat4 X = modelMatrix;
+    #ifdef USE_INSTANCING
+      X = X * instanceMatrix;
+    #endif
+      vec3 P = (X * vec4(position, 1.0)).xyz;
+      float mpp = uMpp * distance(cameraPosition, P);
+      gl_Position = projectionMatrix * viewMatrix * vec4(P + normalize(mat3(X) * normal) * 1.1 * mpp * (1.0 - smoothstep(0.06, 0.07, mpp)) * inFocus(P.xy), 1.0);
+    }`,
+  fragmentShader:'void main(){ gl_FragColor = vec4(0.07, 0.06, 0.055, 1.0); }' });
+
 /* The strings of lamps on the bridges' cables and up the lit spires: each a soft dot 3 m across but never under 3 pixels, so far off
    they run together into a line of light. Drawn a little nearer than they are, clear of the cable they stand on.
    HALO: the sprite's width in lamps, for one with a soft glow round it (spireLamps). */
@@ -836,6 +856,7 @@ function streetLamps(list){
   } };
 }
 const inkInstanced = Object.assign(inkMaterial.clone(), { uniforms:INK });
+const standingInk = Object.assign(inkMaterial.clone(), { uniforms:INK, defines:{ STANDING:1 } });
 const keptInk = Object.assign(inkMaterial.clone(), { uniforms:{ ...INK, uKeep:KEEP } });   // ink that ignores the focus
 
 // A mesh of ink lines: a: [A, B] per edge (float32 x 6), f: [n1, w1, n2, w2] per edge (int8 x 8, see city-worker.js).
@@ -1261,94 +1282,27 @@ function leafMaterials(needles){
 }
 
 /* ------------------------------------------------------------------ STATUES
-   Simple sculpted stand-ins, sized to each monument's recorded dimensions (NYC Parks) and
-   coloured by its recorded materials: unit-height models, front facing +y, base at 0.
-   ponytail: one generic pose per kind; scanned meshes would be the step up for famous ones. */
-const solid = g => { g.deleteAttribute('uv'); return g.index ? g.toNonIndexed() : g; };
-const zUp = g => g.rotateX(Math.PI / 2);
-// a lathe around the z axis from [radius, height] pairs, squashed front to back
-const turned = (pts, depth = 0.8, segs = 12) => zUp(new THREE.LatheGeometry(pts.map(([r, h]) => new THREE.Vector2(r, h)), segs)).scale(1, depth, 1);
-const ball = (r, x, y, z, sx = 1, sy = 1, sz = 1) => new THREE.SphereGeometry(r, 12, 8).scale(sx, sy, sz).translate(x, y, z);
-// a rod between two points
-function rod(r0, r1, [ax, ay, az], [bx, by, bz]){
-  const a = new THREE.Vector3(ax, ay, az), b = new THREE.Vector3(bx, by, bz), d = b.clone().sub(a);
-  const g = new THREE.CylinderGeometry(r1, r0, d.length(), 7, 1);
-  g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.clone().normalize()));
-  return g.translate((ax + bx) / 2, (ay + by) / 2, (az + bz) / 2);
-}
-const merged = parts => mergeGeometries(parts.map(solid));      // keeps each part's own smooth normals
-
-// coat or robe, torso, head, arms; one arm forward the way most commemorative statues stand
-const figureParts = () => [
-  turned([[0, 0], [0.11, 0], [0.1, 0.25], [0.09, 0.45], [0.1, 0.52], [0.085, 0.6], [0.12, 0.75], [0.13, 0.81], [0.06, 0.86], [0, 0.87]]).scale(1.3, 1, 1),
-  ball(0.065, 0, 0.005, 0.925, 1, 1.05, 1.15),
-  rod(0.032, 0.026, [-0.16, 0, 0.8], [-0.18, 0.02, 0.53]),
-  rod(0.032, 0.026, [0.16, 0, 0.8], [0.2, 0.17, 0.66])];
-
-function statueModels(){
-  const figure = merged(figureParts());
-  const seated = merged([
-    new THREE.BoxGeometry(0.5, 0.42, 0.42).translate(0, -0.06, 0.21),                          // the seat
-    new THREE.BoxGeometry(0.34, 0.32, 0.12).translate(0, 0.12, 0.48),                          // lap
-    new THREE.BoxGeometry(0.3, 0.1, 0.44).translate(0, 0.25, 0.22),                            // shins
-    turned([[0.12, 0.45], [0.1, 0.55], [0.13, 0.72], [0.14, 0.78], [0.06, 0.83], [0, 0.84]]).scale(1.3, 1, 1),
-    ball(0.07, 0, 0.01, 0.9, 1, 1.05, 1.15),
-    rod(0.034, 0.028, [-0.18, 0, 0.77], [-0.17, 0.2, 0.56]), rod(0.034, 0.028, [0.18, 0, 0.77], [0.17, 0.2, 0.56])]);
-  const bust = merged([
-    new THREE.CylinderGeometry(0.14, 0.18, 0.3, 4, 1).rotateY(Math.PI / 4).rotateX(Math.PI / 2).translate(0, 0, 0.15),   // socle
-    turned([[0.3, 0.3], [0.32, 0.42], [0.27, 0.56], [0.1, 0.62], [0, 0.63]], 0.55),          // shoulders and chest
-    new THREE.CylinderGeometry(0.075, 0.09, 0.12, 10).rotateX(Math.PI / 2).translate(0, 0, 0.66),
-    ball(0.16, 0, 0.01, 0.82, 1, 1.05, 1.2)]);
-  const horse = [
-    ball(1, 0, 0, 0.47, 0.11, 0.3, 0.13),                                                      // barrel
-    ...[[-0.07, 0.2], [0.07, 0.2], [-0.07, -0.21], [0.07, -0.21]].map(([x, y], i) =>
-      rod(0.028, 0.02, [x, y, 0.42], [x, y + (i < 2 ? 0.05 : -0.02), 0])),                       // legs, front pair stepping
-    rod(0.065, 0.05, [0, 0.24, 0.52], [0, 0.36, 0.72]),                                         // neck
-    ball(1, 0, 0, 0, 0.05, 0.12, 0.055).rotateX(-0.5).translate(0, 0.44, 0.72),                // head
-    rod(0.03, 0.01, [0, -0.3, 0.5], [0, -0.38, 0.28])];                                         // tail
-  const equestrian = merged([...horse,
-    turned([[0.075, 0.58], [0.07, 0.68], [0.09, 0.8], [0.04, 0.85], [0, 0.86]]).scale(1.3, 1, 1).translate(0, -0.03, 0),
-    rod(0.03, 0.025, [-0.09, 0, 0.62], [-0.12, 0.04, 0.42]), rod(0.03, 0.025, [0.09, 0, 0.62], [0.12, 0.04, 0.42]),
-    ball(0.05, 0, -0.025, 0.91, 1, 1.05, 1.15),
-    rod(0.022, 0.018, [0.1, -0.02, 0.8], [0.14, 0.12, 0.66])]);
-  const animal = merged([
-    ball(1, 0, 0, 0.55, 0.2, 0.42, 0.24),
-    ...[[-0.12, 0.28], [0.12, 0.28], [-0.12, -0.28], [0.12, -0.28]].map(([x, y]) => rod(0.06, 0.05, [x, y, 0.5], [x, y, 0])),
-    ball(0.16, 0, 0.46, 0.8), ball(1, 0, 0.6, 0.76, 0.07, 0.1, 0.06)]);
-  const obelisk = merged([
-    new THREE.CylinderGeometry(0.05, 0.078, 0.9, 4, 1).rotateY(Math.PI / 4).rotateX(Math.PI / 2).translate(0, 0, 0.45),
-    new THREE.ConeGeometry(0.05, 0.1, 4).rotateY(Math.PI / 4).rotateX(Math.PI / 2).translate(0, 0, 0.95)]);
-  const flagstaff = merged([
-    new THREE.CylinderGeometry(0.004, 0.009, 1, 6).rotateX(Math.PI / 2).translate(0, 0, 0.5),
-    ball(0.014, 0, 0, 1.005),
-    new THREE.CylinderGeometry(0.03, 0.05, 0.06, 8).rotateX(Math.PI / 2).translate(0, 0, 0.03)]);
-  const pedestal = merged([new THREE.BoxGeometry(1, 1, 1).translate(0, 0, 0.5)]);
-  obelisk.computeVertexNormals(); pedestal.computeVertexNormals();   // flat faces: crisp stone edges
-  return { figure, seated, bust, equestrian, animal, obelisk, flagstaff, pedestal, bethesda:bethesda() };
-}
-
-/* Bethesda Fountain (Emma Stebbins, 1873), built to NYC Parks' record: a 96 ft pool of polished
-   Westerly granite, a 15 ft bluestone lower basin, four life-size bronze putti between it and
-   the upper basin, and the 8 ft Angel of the Waters on top, 25 ft above the pool floor.
-   Metres; the pool's centre at 0. Returns parts by material for one mesh each. */
-function bethesda(){
-  const stone = [
-    zUp(new THREE.LatheGeometry([[13.95, -0.3], [13.95, 0.5], [14.05, 0.6], [14.6, 0.6], [14.7, 0.5], [14.7, -0.3]]
-      .map(([r, h]) => new THREE.Vector2(r, h)), 72)),                                          // pool wall and coping
-    zUp(new THREE.LatheGeometry([[0, 0.6], [3.2, 0.6], [3.2, 0.9], [2.4, 0.9], [2.4, 1.2], [1.0, 1.2], [0.75, 1.5],
-      [0.55, 1.9], [0.8, 2.05], [2.29, 2.25], [2.29, 2.45], [2.1, 2.45], [0.4, 2.3], [0.4, 3.5], [0.3, 3.62],
-      [1.4, 3.85], [1.4, 3.98], [1.25, 3.98], [0.35, 3.9], [0.5, 4.3], [0.42, 4.85], [0, 4.9]]
-      .map(([r, h]) => new THREE.Vector2(r, h)), 48))];                                         // plinth, basins, shaft
-  const putti = [0.25, 0.75, 1.25, 1.75].map(t => merged(figureParts()).scale(1.1, 1.1, 1.1)
-    .rotateZ(t * Math.PI + Math.PI / 2).translate(Math.cos(t * Math.PI) * 0.85, Math.sin(t * Math.PI) * 0.85, 2.3));
-  // tall wings, raised and swept back from the shoulders
-  const wing = side => ball(1, 0, 0, 0, 0.2, 0.035, 0.52).translate(0, 0, 0.4).rotateX(-0.35).rotateY(side * 0.5)
-    .translate(side * 0.1, -0.08, 0.72);
-  const angel = merged([...figureParts().slice(0, 3),
-    rod(0.032, 0.026, [0.16, 0, 0.8], [0.32, 0.22, 1.0]),                                        // the raised hand, blessing the water
-    wing(-1), wing(1)]).scale(2.44, 2.44, 2.44).translate(0, 0, 4.9);
-  const water = [new THREE.CircleGeometry(13.95, 72).translate(0, 0, 0.35)];
-  const falls = [new THREE.CylinderGeometry(2.3, 2.35, 1.9, 48, 1, true).rotateX(Math.PI / 2).translate(0, 0, 1.35),
-                 new THREE.CylinderGeometry(1.42, 1.5, 1.5, 32, 1, true).rotateX(Math.PI / 2).translate(0, 0, 3.15)];
-  return { stone:merged(stone), bronze:mergeGeometries([...putti, angel].map(solid)), water:merged(water), falls:merged(falls) };
+   The figures are sculpted (statues.js), sized to each monument's recorded dimensions (NYC Parks) and coloured by its
+   recorded materials. The plain shapes among them, a unit high with their base at 0, and their ink: an obelisk, a flagstaff,
+   and the pedestal, a moulded cap and base round a plain die, its foot running on below for sloping ground.
+   ponytail: one figure per sort of person; famous groups (Alice, the Rowers) would each want modelling. */
+function plainShapes(){
+  // square in plan, from [half width, height] pairs
+  const square = pts => new THREE.LatheGeometry(pts.map(([r, h]) => new THREE.Vector2(r * Math.SQRT2, h)), 4).rotateY(Math.PI / 4).rotateX(Math.PI / 2);
+  const round = pts => new THREE.LatheGeometry(pts.map(([r, h]) => new THREE.Vector2(r, h)), 20).rotateX(Math.PI / 2);
+  const shape = (...parts) => {
+    const g = mergeGeometries(parts.map(p => { p.deleteAttribute('uv'); return p.toNonIndexed(); }));
+    g.computeVertexNormals();                                                    // flat faces: crisp stone edges
+    g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 3).fill(1), 3));   // no hollows
+    return { shape:g, ink:inkShape(new THREE.Group().add(new THREE.Mesh(g, new THREE.Material()))) };
+  };
+  return {
+    obelisk:shape(square([[0.078, 0], [0.05, 0.9], [0, 1]])),
+    flagstaff:shape(new THREE.CylinderGeometry(0.004, 0.009, 1, 6).rotateX(Math.PI / 2).translate(0, 0, 0.5), new THREE.SphereGeometry(0.014, 8, 6).translate(0, 0, 1.005),
+      new THREE.CylinderGeometry(0.03, 0.05, 0.06, 8).rotateX(Math.PI / 2).translate(0, 0, 0.03)),
+    // a column on a pedestal in two stages, drawn from the Columbus Monument (5.5 m wide, 19.2 m tall), and the ships' prows on its shaft
+    column:shape(square([[0.5, -1], [0.5, 0.03], [0.45, 0.035], [0.45, 0.12], [0.5, 0.13], [0.5, 0.14], [0.35, 0.15], [0.35, 0.17], [0.27, 0.18], [0.27, 0.32], [0.32, 0.335], [0.32, 0.345], [0, 0.35]]),
+      round([[0.2, 0.345], [0.2, 0.36], [0.15, 0.38], [0.136, 0.39], [0.115, 0.87], [0.125, 0.875], [0.17, 0.9], [0, 0.9]]), square([[0.175, 0.9], [0.175, 0.92], [0, 0.92]]), round([[0.1, 0.92], [0.1, 0.99], [0.13, 1], [0, 1]])),
+    prows:shape(...[0.5, 0.6, 0.7].flatMap(z => [-1, 1].map(s => new THREE.ConeGeometry(0.04, 0.11, 4).rotateZ(-s * Math.PI / 2).scale(1, 1, 0.45).translate(s * 0.17, 0, z)))),
+    pedestal:shape(square([[0.5, -1], [0.5, 0.12], [0.47, 0.15], [0.42, 0.2], [0.4, 0.22], [0.4, 0.84], [0.43, 0.87], [0.48, 0.91], [0.48, 0.97], [0.45, 1], [0, 1]])) };
 }

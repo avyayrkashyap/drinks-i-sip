@@ -36,7 +36,7 @@ openings cut with the stencil buffer (see `landmarks/911-memorial.js`). Times Sq
 steaming cup and the old bulb signs, with the zipper and the ball on One Times Square, animating only while the
 camera is down among them. Washington Square (`landmarks/washington-square.js`) has the Arch in marble with its
 statues, reliefs and inscriptions, the fountain on its axis, the Park House's trellis, the railings round the
-lawns and the Hangman's Elm. Fifth Avenue has its shops at 57th to 59th Street: Apple's glass cube, Louis Vuitton's
+lawns and the Hangman's Elm, and Bethesda Fountain (`landmarks/bethesda.js`) its angel, cherubs and falling water. Fifth Avenue has its shops at 57th to 59th Street: Apple's glass cube, Louis Vuitton's
 stack of trunks and Tiffany's; their shaders light themselves after dark by adding to `wGlow` (see `WASHED` in
 `city.js`). A landmark can stand in for the city's buildings (`hide.bins`) and for its statue
 records near it (`hide.statues`, metres). The city keeps the visitor's own time of day (`daylight.js`): their clock and
@@ -44,6 +44,13 @@ their time zone's city, which the browser gives without asking, say where the su
 the light, the shadows and the sky; after dusk the windows, shops, street lamps, bridges and landmarks light up, and in the
 small hours fewer windows stay lit and the streets dim. The street light comes from some 76,000 lamps `roads.js` lays out
 along the streets by rule: `city-map.js` draws the pool under each, `city.js` lights whatever stands near them, and `glow.js` lets what's bright bleed a little. Add `?at=21:30` to the address to see another hour; `node scripts/daylight.test.mjs` checks the sun.
+
+Statues, and the figures on the Arch and Bethesda Fountain, are sculpted by `node scripts/sculpt.mjs` (its modelling
+tools are in `scripts/clay.mjs`) into `statues.bin`, about 700 KB, which `statues.js` unpacks. `scripts/statues.py` casts each of the city's
+monuments as one of those figures and turns it the way it faces: run it after `scripts/tiles.py`, which only knows the
+broad kinds. After dark each is lit as it really is: the Washington Square Arch near white from the lights at its feet
+(`floodlit()`), the Columbus and Sherman monuments floodlit (`SPOTLIT` in `scripts/statues.py`), and Bethesda Fountain and the
+rest by no more than the lamps along the paths (`lamplit`).
 
 The streets are alive (`traffic.js`, `vehicles.js`, `furniture.js`, `subway.js`, each a module `city.js` hands a small kit
 and calls before every frame). `scripts/roads.py` builds `roads.json`, the network they all share: lanes, parking, bus and

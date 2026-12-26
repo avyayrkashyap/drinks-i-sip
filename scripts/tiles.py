@@ -33,7 +33,8 @@ from its north-west corner (~0.11 m).
                '3' street front
   tree     = [x, y, kind (0 broadleaf, 1 conifer), height_m, crown_radius_m, '#rrggbb' or 0]
   statue   = [x, y, kind, figure_h, pedestal_h, pedestal_w, pedestal_d, figure_material, pedestal_material]
-             kind and materials index STATUE_KINDS and STATUE_MATERIALS; sizes in metres
+             kind and materials index STATUE_KINDS and STATUE_MATERIALS; sizes in metres. Run scripts/statues.py
+             afterwards: it gives each its own figure and appends the bearing it faces, and 1 if it's floodlit
 """
 import colorsys, io, json, math, os, re, subprocess, sys, urllib.parse, zlib, zipfile
 import xml.etree.ElementTree as ET

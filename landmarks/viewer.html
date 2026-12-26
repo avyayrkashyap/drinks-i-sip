@@ -61,6 +61,7 @@ const camera = new THREE.PerspectiveCamera(35, innerWidth / innerHeight, 0.5, 20
 camera.up.set(0, 0, 1);
 const controls = new OrbitControls(camera, renderer.domElement);
 
+await (await import('../statues.js')).ready;                    // for landmarks with sculpture
 const lines = [];
 const box = new THREE.Box3();
 for(const slug of (params.get('m') || '').split(',').filter(Boolean)){

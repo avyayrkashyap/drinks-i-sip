@@ -396,10 +396,10 @@ function trees(list, merc, metres, elevation){
 }
 
 /* ------------------------------------------------------------------ STATUES */
-// Same order as STATUE_KINDS and STATUE_MATERIALS in scripts/tiles.py.
-const STATUE_KINDS = ['figure', 'seated', 'bust', 'equestrian', 'animal', 'obelisk', 'flagstaff', 'bethesda'];
+// Same order as KINDS in scripts/statues.py: each a model in statues.bin, but for the obelisk and flagstaff (city.js) and Bethesda (landmarks/).
+const STATUE_KINDS = ['statesman', 'seated', 'bust', 'rider', 'dog', 'obelisk', 'flagstaff', 'bethesda', 'orator', 'scholar', 'general', 'soldier', 'woman', 'washington', 'sherman', 'bear', 'eagle', 'putto'];
 const STONE_COLOURS = [   // linear RGB
-  [0.10, 0.075, 0.05],    // bronze, waxed dark the way NYC Parks keeps it
+  [0.14, 0.125, 0.085],   // bronze, brown going green
   [0.80, 0.56, 0.22],     // gilded
   [0.74, 0.73, 0.69],     // marble
   [0.36, 0.31, 0.29],     // granite
@@ -408,20 +408,19 @@ const STONE_COLOURS = [   // linear RGB
   [0.17, 0.09, 0.06]];    // brownstone
 
 /* Per group: one matrix and colour per statue. Figures are unit-height models scaled to their
-   recorded height and stood on their pedestal; pedestals are unit boxes scaled to their recorded
-   size and sunk a metre to meet sloping ground. Groups are '<kind>:metal' / '<kind>:stone' and 'pedestal'. */
+   recorded height, stood on their pedestal and turned to face their bearing (down the avenues if it isn't
+   known); pedestals are a unit model scaled to their recorded size. Groups are '<kind>:metal' / '<kind>:stone' and 'pedestal'. */
 function statues(list, merc, metres, elevation){
   const groups = {};
   const add = (key, m, c) => { (groups[key] ||= { mat:[], col:[] }).mat.push(...m); groups[key].col.push(...c); };
-  for(const [u, v, kind, fh, ph, pw, pd, fm, pm] of list){
+  for(const [u, v, kind, fh, ph, pw, pd, fm, pm, facing = 209, spot] of list){
     const [mx, my] = merc(u, v), [px, py] = metres(mx, my), z = elevation(mx, my);
     if(CLEAR.some(([x, y, r]) => (px - x) ** 2 + (py - y) ** 2 < r * r)) continue;
     const name = STATUE_KINDS[kind];
-    const a = name === 'bethesda' ? Math.PI : (Math.abs(Math.sin(u * 3.7 + v * 1.3) * 43758.5453) % 1) * Math.PI * 2;
-    const c = Math.cos(a), s = Math.sin(a);
-    if(ph > 0) add('pedestal', [c * pd, s * pd, 0, 0, -s * pw, c * pw, 0, 0, 0, 0, ph + 1, 0, px, py, z - 1, 1], STONE_COLOURS[pm]);
-    const k = name === 'bethesda' ? 1 : fh;
-    add(`${name}:${fm <= 1 ? 'metal' : 'stone'}`, [c * k, s * k, 0, 0, -s * k, c * k, 0, 0, 0, 0, k, 0, px, py, z + ph, 1], STONE_COLOURS[fm]);
+    const a = -facing * Math.PI / 180, c = Math.cos(a), s = Math.sin(a), k = fh, lit = spot ? ':lit' : '', base = [c * pd, s * pd, 0, 0, -s * pw, c * pw, 0, 0, 0, 0, ph, 0, px, py, z, 1];
+    if(ph > 0) add((ph > 15 ? 'column' : 'pedestal') + lit, base, STONE_COLOURS[pm]);
+    if(ph > 15 && spot) add('prows' + lit, base, STONE_COLOURS[0]);                       // Columbus's
+    add(name + lit, [c * k, s * k, 0, 0, -s * k, c * k, 0, 0, 0, 0, k, 0, px, py, z + ph, 1], STONE_COLOURS[fm]);
   }
   const out = {};
   for(const [key, g] of Object.entries(groups)) out[key] = { mat:new Float32Array(g.mat), col:new Float32Array(g.col) };
