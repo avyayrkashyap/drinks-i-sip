@@ -206,9 +206,9 @@ const ORIGIN = [-73.965, 40.782];                       // Central Park; the sce
 export function cityMap(container, { view, hash = false, ...layer } = {}){
   const focus = layer.focus && focusPolygons(layer.focus), faded = layer.focus && focusPaper(layer.focus, ORIGIN);
   maplibregl.addProtocol('terrain', async ({ url }, { signal }) => {
-    const data = await terrain(...url.match(/\d+/g).map(Number), signal);
-    if(!data) throw new Error('no elevation tile ' + url);
-    return { data };
+    const t = await terrain(...url.match(/\d+/g).map(Number), signal);
+    if(!t) throw new Error('no elevation tile ' + url);
+    return { data:await createImageBitmap(new ImageData(t.data, t.width, t.height)) };
   });
   maplibregl.addProtocol('lamps', async ({ url }) => ({ data:await poolTile(...url.match(/\d+/g).map(Number)) }));
   const map = new maplibregl.Map({

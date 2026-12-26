@@ -50,9 +50,7 @@ onmessage = async ({ data }) => {
 async function loadElevation(x, y, z){
   const img = await terrain(z, x, y);
   if(!img) return () => 0;
-  const ctx = new OffscreenCanvas(256, 256).getContext('2d', { willReadFrequently:true });
-  ctx.drawImage(img, 0, 0);
-  const px = ctx.getImageData(0, 0, 256, 256).data, m = new Float32Array(256 * 256);
+  const px = img.data, m = new Float32Array(256 * 256);
   for(let i = 0; i < m.length; i++) m[i] = px[4*i] * 256 + px[4*i+1] + px[4*i+2] / 256 - 32768;
   const N = 2 ** z;
   return (mx, my) => {
