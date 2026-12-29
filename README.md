@@ -128,6 +128,11 @@ Drop the illustration in `assets/`, then add a block to the `DRINKS` array:
 category appears on its own. `city`, `rank`, and `note` are optional; leave them
 empty and they simply don't render. A cup without an `address` isn't clickable.
 
+## The icon
+
+`favicon.ico` (16, 32 and 48 px) and `apple-touch-icon.png` (180 px, on `#ffd23f`) are drawn from `assets/favicon.svg`.
+Browsers ask for both by name at the root of the site, so no page links to them.
+
 ## Running locally
 
 ```
