@@ -5,6 +5,8 @@
    Terrain: AWS Terrarium elevation tiles (USGS 3DEP), the rivers flattened by terrain.js. Needs maplibregl on window. */
 import { cityLayer, focusPolygons, focusPaper, sceneOf, FAR } from './city.js';
 import { daylight } from './daylight.js';
+import { weather, refresh } from './weather.js';
+import { SIMS, dim } from './weather/index.js';
 import { terrain } from './terrain.js';
 import { roads, lamps, LAMP } from './roads.js';
 
@@ -122,6 +124,7 @@ const MATERIALS = {
   'bike-lane':()=>surface('#a3b79b', { blotch:0.14, grain:16, pool:'60,80,60' }),
   hatch
 };
+for(const { images = {} } of SIMS) for(const id in images) MATERIALS[id] = () => images[id](surface);
 
 /* Manhattan, for focus: the borough as NYC Open Data draws it (Borough Boundaries, clipped to the shoreline),
    simplified to ~12 m, with Randall's and Wards, Governors, Roosevelt, Ellis and Liberty Islands and Marble Hill.
@@ -211,11 +214,12 @@ export function cityMap(container, { view, hash = false, ...layer } = {}){
     return { data:await createImageBitmap(new ImageData(t.data, t.width, t.height)) };
   });
   maplibregl.addProtocol('lamps', async ({ url }) => ({ data:await poolTile(...url.match(/\d+/g).map(Number)) }));
+  const weathered = SIMS.flatMap(s => s.ground?.layers || []);           // [the layer it goes before, layer]
   const map = new maplibregl.Map({
     container, ...view, hash, fadeDuration:0,           // no labels to fade, and it would redraw for 0.3 s after every frame of traffic
     maxPitch:80, canvasContextAttributes:{ antialias:!COARSE },
     pixelRatio:Math.min(devicePixelRatio, COARSE ? 2 : 3),
-    attributionControl:{ compact:true, customAttribution:'NYC Open Data: DoITT 3D Building Model, LPC, PLUTO, NYC Parks Forestry and Monuments' },
+    attributionControl:{ compact:true, customAttribution:'NYC Open Data: DoITT 3D Building Model, LPC, PLUTO, NYC Parks Forestry and Monuments | <a href="https://open-meteo.com/" target="_blank">Weather data by Open-Meteo.com</a>' },
     style:{
       version:8,
       transition:{ duration:0 },   // the ground is drawn once per change, over the terrain: a fading colour would stick partway
@@ -316,7 +320,7 @@ export function cityMap(container, { view, hash = false, ...layer } = {}){
           { id:'night-paper', type:'raster', source:'faded-night', paint:{ 'raster-fade-duration':0, 'raster-opacity':0 } },
           { id:'focus-edge', type:'line', source:'focus', filter:['==',['get','kind'],'in'], layout:{ 'line-join':'round' },
             paint:{ 'line-color':INK, 'line-width':hair(2), 'line-opacity':0.85 } }] : [])
-      ]
+      ].flatMap(l => [...weathered.filter(([before]) => before === l.id).map(([, l]) => l), l])
     }
   });
   // before any tile is drawn; a background layer never fires styleimagemissing, so lazy loading isn't an option
@@ -328,11 +332,11 @@ export function cityMap(container, { view, hash = false, ...layer } = {}){
   limit();
   map.on('resize', limit);
   map.getCanvasContainer().appendChild(paper());          // under markers added later
-  // The visitor's own time of day, kept up with as it passes. The sky is a pale wash fading into the haze.
+  // The visitor's own time of day and New York's weather, kept up with as they pass. The sky is a pale wash fading into the haze.
   let city = null;
   const css = c => `rgb(${c.map(v => Math.round(v * 255))})`;
   const light = () => {
-    const d = daylight(), ground = d.tint.map(t => t * (1 - 0.25 * d.lamps ** 3)), low = Math.min(...ground), glaze = 1 - low;   // after dark, darker than the walls, for the lamps to light
+    const w = weather(), d = dim(daylight(), w), ground = d.tint.map(t => t * (1 - 0.25 * d.lamps ** 3)), low = Math.min(...ground), glaze = 1 - low;   // after dark, darker than the walls, for the lamps to light
     map.setSky({ 'sky-color':css(d.sky), 'horizon-color':css(d.horizon), 'fog-color':css(d.horizon),
                  'sky-horizon-blend':0.6, 'horizon-fog-blend':1, 'fog-ground-blend':0.55 });
     map.getContainer().style.background = css(d.horizon);         // haze where the land runs out, short of the horizon
@@ -353,9 +357,10 @@ export function cityMap(container, { view, hash = false, ...layer } = {}){
       map.setPaintProperty(id, o, full === 1 ? lamps * WORN : full.map((v, i) => i > 1 && i % 2 === 0 ? v * lamps * WORN : v));   // the values of a step, not its stops
     }
     if(focus){ map.setPaintProperty('night-fade', 'fill-opacity', 0.85 * lamps); map.setPaintProperty('night-paper', 'raster-opacity', lamps); }
-    city?.light(d);
+    for(const s of SIMS) s.ground?.set?.(map, w, d);
+    city?.light(d, w);
   };
-  map.once('style.load', () => { light(); setInterval(light, 60e3); map.relight = light; });   // relight: for when the clock is wound
+  map.once('style.load', () => { const keep = () => { light(); refresh().then(fresh => fresh && light()); }; keep(); setInterval(keep, 60e3); map.relight = light; });   // relight: for when the clock is wound
   map.on('load', () => { city = cityLayer({ origin:ORIGIN, ...layer }); map.addLayer(city); light(); });
   // If the browser takes the graphics context back (iOS does, under memory pressure or in the background),
   // the city's GPU state is gone with it: start again rather than limp on with a broken map.

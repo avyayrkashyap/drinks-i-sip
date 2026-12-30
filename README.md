@@ -63,10 +63,21 @@ it run `roads.py`, then `streets.py` and `subway.py`, all with the same work fol
 reduced motion, or while something covers the city. `scripts/roads.test.mjs`, `traffic.test.mjs` and `subway.test.mjs`
 check that signals never show two greens, nobody runs a red or a cone, and no train meets the next.
 
+The city has New York's weather (`weather.js`): Open-Meteo's hourly table for Central Park, fetched without a key and with
+nothing about the visitor, every quarter of an hour while the page is open. It covers the last day too, so the Settings slider winds the
+weather back along with the light. What each kind looks like is a module in `weather/` (the contract is at the top of
+`weather/index.js`): `clouds.js` lets shadows drift over the streets and softens the light, `rain.js` falls and leaves the
+streets wet, `snow.js` falls and lies, `wind.js` rocks the trees and roughens the rivers, and `lightning.js` strikes the
+tallest towers. None of it hides the city, so there is no fog and no cloud is ever drawn. What's in the air is on a canvas of
+its own over the map (`weather/veil.js`), so it can fall smoothly while the city under it is redrawn only when it has to be;
+visitors who ask for reduced motion get the snow on the ground and the wet streets, but nothing falling or flashing. Add
+`?weather=snow` to the address to see another: `clear`, `clouds`, `overcast`, `rain`, `storm`, `snow` or `wind`, with `&at=21:30` for the
+hour. `node scripts/weather.test.mjs` checks the table is read right.
+
 View Tray flies every cup off the row onto a
 wooden tray, in the same order, each beside a card with its details; clicking one
 goes back to it in the city. The info button carries the rating method and sources and, under Settings,
-a slider that winds the city's light back up to 24 hours. Explore City
+a slider that winds the city's light and weather back up to 24 hours. Explore City
 slides the panel's paper off the edges and sends the cups away, so the map can be
 dragged, zoomed and turned freely from where it was; coming back drops the cups in
 again on the one nearest wherever you got to. While the city loads, hot chocolate

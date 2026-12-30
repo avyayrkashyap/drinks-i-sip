@@ -15,6 +15,8 @@ import { loadLandmarks } from './landmarks/index.js';
 import { statue, ready as sculpture } from './statues.js';
 import { roads, lamps, LAMP } from './roads.js';
 import { glow } from './glow.js';
+import { SIMS, glsl, uniforms as WEATHER } from './weather/index.js';
+import { veil } from './weather/veil.js';
 
 /* Street life: traffic, signals and work zones, and the subway where it runs in the open. Each module exports
    default kit => ({ frame(v), light?(d) }): frame runs before each draw and returns true while it has something moving
@@ -86,7 +88,9 @@ export function cityLayer({ origin, onStatus = () => {}, onFrame = null, focus =
                            redraw:(shadows = false) => { shadowsDirty ||= shadows; map?.triggerRepaint(); } };
   for(const name of LIFE) import(`./${name}.js`).then(m => { const l = m.default(kit); l.name = name; hour && l.light?.(hour); life.push(l); map?.triggerRepaint(); })
     .catch(err => console.warn('street life', name, err));
-  let hour = null, lifeAt = 0, moving = 0;
+  let hour = null, lifeAt = 0, moving = 0, last = null, blow = () => {};
+  // The weather (weather/) draws with the same kit, and its veil lies over the map (see onAdd)
+  const skies = SIMS.map(m => m.default?.({ ...kit, VIEW, toScene })).filter(Boolean);
 
   const bleed = glow(PHONE ? 4 : 5);
   let street = null;
@@ -94,20 +98,23 @@ export function cityLayer({ origin, onStatus = () => {}, onFrame = null, focus =
   const STILL = matchMedia('(prefers-reduced-motion: reduce)');
   // t: seconds of street time, which stops while nothing's drawn; x, y: the view's centre; mpp: metres a CSS pixel there
   function animate(now, x, y){
-    const dt = STILL.matches ? 0 : Math.min((now - lifeAt) / 1000, 0.15);
+    const gap = STILL.matches ? 0 : Math.min((now - lifeAt) / 1000, 1), dt = Math.min(gap, 0.15);
     lifeAt = now;
-    const v = { t:animate.t = (animate.t ?? 1000) + dt, dt, x, y, eye, clip:m, mpp:INK.uMpp.value * VIEW.uCentre.value };
-    let busy = false;
-    for(const l of life) try{ busy = l.frame(v) || busy; }catch(err){ console.warn('street life', l.name, err); life.splice(life.indexOf(l), 1); break; }
+    const v = { t:animate.t = (animate.t ?? 1000) + dt, dt, gap, x, y, eye, clip:m, mpp:INK.uMpp.value * VIEW.uCentre.value };
     // The next frame, no sooner than a car has moved a pixel or so: ~30 a second down in the street, 8 or so from where the homepage looks
-    if(busy && !STILL.matches) moving ||= setTimeout(onward, Math.min(Math.max(70 * v.mpp, PHONE ? 50 : 33), 120) - 10);   // less the wait for the screen's next refresh
+    const pace = Math.min(Math.max(70 * v.mpp, PHONE ? 50 : 33), 120);
+    let soon = Infinity;
+    last = v;
+    for(const l of skies){ const ms = l.frame?.(v); if(ms) soon = Math.min(soon, ms === true ? pace : ms); }
+    for(const l of life) try{ if(l.frame(v)) soon = Math.min(soon, pace); }catch(err){ console.warn('street life', l.name, err); life.splice(life.indexOf(l), 1); break; }
+    if(soon < Infinity && !STILL.matches) moving ||= setTimeout(onward, soon - 10);   // less the wait for the screen's next refresh
   }
   function onward(){ moving = 0; if(resting()) moving = setTimeout(onward, 400); else map?.triggerRepaint(); }
 
   const mirrors = [];                                       // unlit landmark materials that should darken with the city: [material, its colour by day]
 
-  /* Light the city for an hour of the day: daylight.js's palette. */
-  function light(d){
+  /* Light the city for an hour of the day, daylight.js's palette, and for the weather, weather.js's numbers. */
+  function light(d, w){
     const { altitude, azimuth, tint, key, horizon, strength, lamps, awake } = hour = d;
     const al = altitude * Math.PI / 180, az = azimuth * Math.PI / 180, linear = c => new THREE.Color().setRGB(...c, THREE.SRGBColorSpace);
     SUN.set(Math.sin(az) * Math.cos(al), Math.cos(az) * Math.cos(al), Math.sin(al));
@@ -122,6 +129,7 @@ export function cityLayer({ origin, onStatus = () => {}, onFrame = null, focus =
     shade.opacity = 0.3 * strength;
     for(const [m, c] of mirrors) m.color.copy(c).multiply(t);
     for(const l of life) l.light?.(d);
+    blow(skies.map(l => l.set?.(w, d)).some(Boolean));
     sunAt = null;
     update();
     map?.triggerRepaint();
@@ -413,6 +421,7 @@ export function cityLayer({ origin, onStatus = () => {}, onFrame = null, focus =
     id:'city', type:'custom', renderingMode:'3d', light,
     onAdd(mapInstance, gl){
       map = mapInstance;
+      blow = veil(map.getCanvas(), skies.filter(l => l.veil), () => last, resting);
       renderer = new THREE.WebGLRenderer({ canvas:map.getCanvas(), context:gl });
       renderer.autoClear = false;
       renderer.toneMapping = THREE.NeutralToneMapping;
@@ -543,14 +552,15 @@ export function focusPaper(focus, origin, [r, g, b] = [243, 237, 225], opacity =
 // Ghost an unlit material out of focus too: ground shadows thin out, ink lines on landmarks fade to paper.
 function ghosted(mat){
   mat.onBeforeCompile = sh => {
-    Object.assign(sh.uniforms, FOCUS, mat.userData.keep ? { uKeep:mat.userData.keep } : {});
+    Object.assign(sh.uniforms, FOCUS, WEATHER, mat.userData.keep ? { uKeep:mat.userData.keep } : {});
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vFocusXY;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFocusXY = (modelMatrix * vec4(transformed, 1.0)).xy;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vFocusXY;\n' + FOCUS_GLSL)
-      .replace('gl_FragColor = vec4( color, opacity * ( 1.0 - getShadowMask() ) );', '$& gl_FragColor.a *= mix(0.15, 1.0, inFocus(vFocusXY));')
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vFocusXY;\n' + FOCUS_GLSL + (mat.isShadowMaterial ? glsl('shade', 'head') : ''))
+      .replace('gl_FragColor = vec4( color, opacity * ( 1.0 - getShadowMask() ) );', `float wDark = 1.0 - getShadowMask(); ${glsl('shade', 'dark')}
+        gl_FragColor = vec4( color, opacity * wDark * mix(0.15, 1.0, inFocus(vFocusXY)) );`)
       .replace('#include <opaque_fragment>', 'outgoingLight = ghost(outgoingLight, inFocus(vFocusXY));\n#include <opaque_fragment>');
   };
-  mat.customProgramCacheKey = () => 'ghosted';
+  mat.customProgramCacheKey = () => 'ghosted' + !!mat.isShadowMaterial;
   return mat;
 }
 
@@ -613,10 +623,13 @@ float lampsAt(vec3 cell, float share, float grain){
   return mix(lampIn(floor(cell / a), on), lampIn(floor(cell / a * 0.5), on), fract(l));
 }
 vec3 lampColour(float h){ return h > 0.88 ? vec3(0.66, 0.80, 1.0) : mix(vec3(1.0, 0.52, 0.18), vec3(1.0, 0.80, 0.50), h); }   // amber to pale, and here and there a screen
+${glsl('wash', 'head')}
 vec3 wash(vec3 a, vec3 N, float sun){
   vec3 W = cameraPosition - vViewPosition;             // the view keeps world axes, so this is the world position
   float d = length(vViewPosition), ndl = dot(N, uWashSun);
+  ${glsl('wash', 'surface')}
   float lit = smoothstep(-0.03, 0.12, ndl) * sun;
+  ${glsl('wash', 'light')}
   float l = dot(a, vec3(0.2126, 0.7152, 0.0722));
   a = max(mix(vec3(l), a, 1.15), 0.0) * vec3(1.07, 1.0, 0.86);   // a little brighter in hue, a little warmer
   float bloom = wNoise(W * 0.035), mot = wNoise(W * 0.25 + 11.0);
@@ -625,6 +638,7 @@ vec3 wash(vec3 a, vec3 N, float sun){
   c *= 0.92 + 0.1 * smoothstep(0.3, 0.5, ndl);         // a tone lighter on faces square to the sun
   c *= mix(GLAZE * (0.88 + 0.24 * bloom), uKey.rgb, lit * uKey.a);
   c = mix(c, PAPER, wLift * (0.4 + 0.6 * lit));        // a wash graded lighter toward its top, as a painter lays one
+  ${glsl('wash', 'colour')}
   vec2 q = gl_FragCoord.xy;                            // granulation, in the paper's tooth
   float gr = wNoise(vec3(q * 0.45, 0.0)) * wNoise(vec3(q * 0.09, 3.0));
   c *= 1.0 - 0.35 * gr * (1.0 - min(dot(c, vec3(0.45)), 1.0));
@@ -637,6 +651,7 @@ vec3 wash(vec3 a, vec3 N, float sun){
     vec3 cell = W / vec3(3.3, 3.3, 3.75);
     wGlow += wGlass * lampsAt(cell, 0.14 + 0.24 * wHash(vec3(floor(cell.z / 3.0), uBeam.x, 2.0)), max(length(fwidth(cell.xy)), fwidth(cell.z))) * lampColour(wHash(floor(cell) + 7.5)) * 0.8;
   }
+  ${glsl('wash', 'glow')}
   return ghost(mix(c, uHaze, haze), f) * uTint + wGlow * f * (1.0 - haze);
 }`;
 
@@ -655,7 +670,7 @@ function washed(mat){
   const prev = mat.onBeforeCompile, key = mat.customProgramCacheKey();
   mat.onBeforeCompile = function(sh, r){
     prev.call(this, sh, r);
-    Object.assign(sh.uniforms, FOCUS, VIEW, HOUR, STREET, { uWashSun:{ value:SUN } }, mat.userData.keep ? { uKeep:mat.userData.keep } : {},
+    Object.assign(sh.uniforms, FOCUS, VIEW, HOUR, STREET, WEATHER, { uWashSun:{ value:SUN } }, mat.userData.keep ? { uKeep:mat.userData.keep } : {},
                   mat.userData.flood ? { uFlood:mat.userData.flood } : {}, mat.userData.beam ? { uBeam:mat.userData.beam } : {});
     sh.fragmentShader = LIT(sh.fragmentShader.replace('#include <common>', '#include <common>\n' + WASH_GLSL));
   };
@@ -1255,6 +1270,7 @@ function wood(){
 const BILLBOARD = /* glsl */`
   vec4 mvPosition = instanceMatrix * vec4(transformed, 1.0);
   mvPosition.xyz += (uRight * aCorner.x + uUp * aCorner.y) * length(instanceMatrix[0].xyz);
+  SWAY
   mvPosition = modelViewMatrix * mvPosition;
   gl_Position = projectionMatrix * mvPosition;`;
 // Mipmapping averages a cutout's alpha away at a distance; push it back up as the texels shrink.
@@ -1263,10 +1279,11 @@ const ALPHA_LOD = /* glsl */`
   #include <alphatest_fragment>`;
 
 function cards(sh, basis){
-  Object.assign(sh.uniforms, { uRight:basis.right, uUp:basis.up });
+  const windy = basis === CAM;                           // their shadows, drawn once and kept, stay still
+  Object.assign(sh.uniforms, { uRight:basis.right, uUp:basis.up }, windy ? WEATHER : {});
   sh.vertexShader = sh.vertexShader
-    .replace('#include <common>', '#include <common>\nattribute vec2 aCorner; uniform vec3 uRight, uUp;')
-    .replace('#include <project_vertex>', BILLBOARD);
+    .replace('#include <common>', '#include <common>\nattribute vec2 aCorner; uniform vec3 uRight, uUp;\n' + (windy ? glsl('tree', 'head') : ''))
+    .replace('#include <project_vertex>', BILLBOARD.replace('SWAY', windy ? glsl('tree', 'sway') : ''));
   sh.fragmentShader = sh.fragmentShader.replace('#include <alphatest_fragment>', ALPHA_LOD);
 }
 

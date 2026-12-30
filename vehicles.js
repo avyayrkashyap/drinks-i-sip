@@ -298,6 +298,7 @@ const KINDS = [
 
 export default ({ HOUR, washed, lifted, inkShape }) => {
   const material = new THREE.MeshStandardMaterial({ vertexColors:true, roughness:1 });
+  material.defines.MOVES = '';                           // drifts and puddles stay where they lie, and would crawl over it: see weather/snow.js and rain.js
   material.onBeforeCompile = sh => {
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>

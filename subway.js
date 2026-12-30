@@ -248,6 +248,7 @@ function carPaint(kit, div){
     g.fillText(k, (i + 0.5) * H, H * 0.54);
   }));
   const mat = new THREE.MeshStandardMaterial({ roughness:0.5 }), A = div === 'A', { w, len } = SHAPE[div];
+  mat.defines.MOVES = '';                                // as with the cars (vehicles.js)
   mat.onBeforeCompile = sh => {
     sh.uniforms.uBullets = { value:bullets };
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aCar; varying vec3 vCar, vCarN; flat varying vec4 vWho;')
